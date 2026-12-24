@@ -48,6 +48,12 @@ namespace OmnipetModuleEditor.Models
         [JsonPropertyName("area")]
         public int? Area { get; set; }
 
+        /// <summary>The journey (battle.json id) Area is in; null, the
+        /// module's first special journey.</summary>
+        [JsonPropertyName("journey")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string Journey { get; set; }
+
         /// <summary>Cooldown in minutes; 0 = no cooldown, -1 = one use only.</summary>
         [JsonPropertyName("cooldown")]
         public int Cooldown { get; set; }

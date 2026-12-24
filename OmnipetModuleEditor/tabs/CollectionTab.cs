@@ -1,5 +1,6 @@
 using OmnipetModuleEditor.DigimonSync;
 using OmnipetModuleEditor.Models;
+using OmnipetModuleEditor.Utils;
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -130,14 +131,14 @@ namespace OmnipetModuleEditor.Tabs
                 RowCount = 1,
                 Padding = new Padding(8),
             };
-            mainLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 280));
+            mainLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 330));
             mainLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
 
             // ---- left: filter + list + buttons ----
             var leftPanel = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 3, ColumnCount = 1 };
             leftPanel.RowStyles.Add(new RowStyle(SizeType.Absolute, 28F));
             leftPanel.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
-            leftPanel.RowStyles.Add(new RowStyle(SizeType.Absolute, 68F));
+            leftPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
             cmbFilter = new ComboBox { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList };
             cmbFilter.Items.Add("All");
@@ -158,17 +159,15 @@ namespace OmnipetModuleEditor.Tabs
             lstCards.SelectedIndexChanged += LstCards_SelectedIndexChanged;
             leftPanel.Controls.Add(lstCards, 0, 1);
 
-            var buttonPanel = new FlowLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(2) };
-            var btnAdd = new Button { Text = "Add", Width = 60 };
-            var btnImport = new Button { Text = "Import", Width = 60 };
-            var btnEditArt = new Button { Text = "Edit Art", Width = 62 };
-            var btnRemove = new Button { Text = "Remove", Width = 62 };
+            var btnAdd = new Button { Text = "Add" };
+            var btnImport = new Button { Text = "Import" };
+            var btnEditArt = new Button { Text = "Edit Art" };
+            var btnRemove = new Button { Text = "Remove" };
             btnAdd.Click += BtnCardAdd_Click;
             btnImport.Click += BtnCardImport_Click;
             btnEditArt.Click += BtnCardEditArt_Click;
             btnRemove.Click += BtnCardRemove_Click;
-            buttonPanel.Controls.AddRange(new Control[] { btnAdd, btnImport, btnEditArt, btnRemove });
-            leftPanel.Controls.Add(buttonPanel, 0, 2);
+            leftPanel.Controls.Add(LayoutStandards.ListButtonRow(lstCards, btnAdd, btnImport, btnEditArt, btnRemove), 0, 2);
 
             mainLayout.Controls.Add(leftPanel, 0, 0);
 
@@ -253,7 +252,7 @@ namespace OmnipetModuleEditor.Tabs
             TipRow(rightPanel, cmbCardRarity,
                 "Rarity band. A pack draws by each entry’s Odds only; the rarity sets the Odds a card gets when it is added to a pack (Common 70, Rare 25, Legendary 5), and its price in a One Card a Day offer (the shop’s Rarity Prices).");
 
-            mainLayout.Controls.Add(rightPanel, 1, 0);
+            mainLayout.Controls.Add(LayoutStandards.ScrollHost(rightPanel), 1, 0);
             return mainLayout;
         }
 
@@ -1046,9 +1045,13 @@ namespace OmnipetModuleEditor.Tabs
         private TextBox txtGroupValue;
         private ComboBox cmbGroupTool, cmbGroupLr;
         private ListBox lstGroupEffects;
-        private ComboBox cmbFxType, cmbFxItem, cmbFxDna, cmbFxUnlock;
+        private ComboBox cmbFxType, cmbFxItem, cmbFxDna, cmbFxUnlock, cmbFxJourney;
         private NumericUpDown numFxAmount, numFxArea, numFxRound, numFxVersion;
-        private Label lblFxItem, lblFxDna, lblFxAmount, lblFxArea, lblFxRound, lblFxUnlock;
+        private Label lblFxItem, lblFxDna, lblFxAmount, lblFxArea, lblFxRound, lblFxUnlock, lblFxJourney;
+
+        /// <summary>The Battle tab's journeys, saved or not: an Encounter
+        /// effect may name one. Without it the tab reads battle.json.</summary>
+        public Func<IEnumerable<OmnipetModuleEditor.Utils.JourneyRef>> JourneysProvider { get; set; }
 
         private CardEffectGroup selectedGroup;
         private CardEffect selectedEffect;
@@ -1068,7 +1071,7 @@ namespace OmnipetModuleEditor.Tabs
             // left: binary list + add/remove
             var leftPanel = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 2, ColumnCount = 1 };
             leftPanel.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
-            leftPanel.RowStyles.Add(new RowStyle(SizeType.Absolute, 40F));
+            leftPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
             lstEffectGroups = new ListBox
             {
@@ -1078,9 +1081,8 @@ namespace OmnipetModuleEditor.Tabs
             lstEffectGroups.SelectedIndexChanged += LstEffectGroups_SelectedIndexChanged;
             leftPanel.Controls.Add(lstEffectGroups, 0, 0);
 
-            var btns = new FlowLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(2) };
-            var btnAdd = new Button { Text = "Add", Width = 70 };
-            var btnRemove = new Button { Text = "Remove", Width = 70 };
+            var btnAdd = new Button { Text = "Add" };
+            var btnRemove = new Button { Text = "Remove" };
             btnAdd.Click += (s, e) =>
             {
                 var g = new CardEffectGroup
@@ -1103,8 +1105,7 @@ namespace OmnipetModuleEditor.Tabs
                 selectedGroup = null;
                 PopulateEffectGroupList();
             };
-            btns.Controls.AddRange(new Control[] { btnAdd, btnRemove });
-            leftPanel.Controls.Add(btns, 0, 1);
+            leftPanel.Controls.Add(LayoutStandards.ListButtonRow(lstEffectGroups, btnAdd, btnRemove), 0, 1);
             mainLayout.Controls.Add(leftPanel, 0, 0);
 
             // right: group fields + effect list + effect editor
@@ -1140,15 +1141,10 @@ namespace OmnipetModuleEditor.Tabs
             right.Controls.Add(btnGroupSave, 1, row++);
 
             right.Controls.Add(new Label { Text = "Effects:", TextAlign = ContentAlignment.MiddleRight, Dock = DockStyle.Fill }, 0, row);
-            var fxListPanel = new TableLayoutPanel { Dock = DockStyle.Fill, Height = 120, ColumnCount = 2, RowCount = 1 };
-            fxListPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
-            fxListPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 80F));
             lstGroupEffects = new ListBox { Dock = DockStyle.Fill };
             lstGroupEffects.SelectedIndexChanged += LstGroupEffects_SelectedIndexChanged;
-            fxListPanel.Controls.Add(lstGroupEffects, 0, 0);
-            var fxBtns = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown };
-            var btnFxAdd = new Button { Text = "Add", Width = 70 };
-            var btnFxRemove = new Button { Text = "Remove", Width = 70 };
+            var btnFxAdd = new Button { Text = "Add" };
+            var btnFxRemove = new Button { Text = "Remove" };
             btnFxAdd.Click += (s, e) =>
             {
                 if (selectedGroup == null) return;
@@ -1164,8 +1160,9 @@ namespace OmnipetModuleEditor.Tabs
                 selectedEffect = null;
                 PopulateGroupEffectsList();
             };
-            fxBtns.Controls.AddRange(new Control[] { btnFxAdd, btnFxRemove });
-            fxListPanel.Controls.Add(fxBtns, 1, 0);
+            // The effects with their buttons under them, as every list has.
+            var fxListPanel = LayoutStandards.ListWithButtons(lstGroupEffects, btnFxAdd, btnFxRemove);
+            fxListPanel.Height = 150;
             right.Controls.Add(fxListPanel, 1, row++);
 
             // effect editor
@@ -1200,6 +1197,11 @@ namespace OmnipetModuleEditor.Tabs
             right.Controls.Add(lblFxRound, 0, row);
             numFxRound = new NumericUpDown { Dock = DockStyle.Left, Width = 80, Minimum = 1, Maximum = 999, Value = 1 };
             right.Controls.Add(numFxRound, 1, row++);
+
+            lblFxJourney = new Label { Text = "Journey:", TextAlign = ContentAlignment.MiddleRight, Dock = DockStyle.Fill };
+            right.Controls.Add(lblFxJourney, 0, row);
+            cmbFxJourney = new ComboBox { Dock = DockStyle.Left, Width = 240, DropDownStyle = ComboBoxStyle.DropDownList };
+            right.Controls.Add(cmbFxJourney, 1, row++);
 
             lblFxUnlock = new Label { Text = "Unlock:", TextAlign = ContentAlignment.MiddleRight, Dock = DockStyle.Fill };
             right.Controls.Add(lblFxUnlock, 0, row);
@@ -1236,12 +1238,14 @@ namespace OmnipetModuleEditor.Tabs
                 "Adventure area the effect points at.");
             TipRow(right, numFxRound,
                 "Round within that area.");
+            TipRow(right, cmbFxJourney,
+                "The journey (Battle tab) the area and round are in. Empty: the module's first special journey.");
             TipRow(right, cmbFxUnlock,
                 "Unlock granted by the effect. Unlocks are module-global and permanent.");
             TipRow(right, numFxVersion,
                 "Restricts the effect to one version roster. -1 means it applies on every version.");
 
-            mainLayout.Controls.Add(right, 1, 0);
+            mainLayout.Controls.Add(LayoutStandards.ScrollHost(right), 1, 0);
             UpdateEffectFieldVisibility();
             return mainLayout;
         }
@@ -1298,6 +1302,9 @@ namespace OmnipetModuleEditor.Tabs
             if (module?.Unlocks != null)
                 foreach (var u in module.Unlocks)
                     if (!string.IsNullOrWhiteSpace(u.Name)) cmbFxUnlock.Items.Add(u.Name);
+            var journeys = JourneysProvider?.Invoke() ?? OmnipetModuleEditor.Utils.JourneyData.LoadRefs(modulePath, module);
+            OmnipetModuleEditor.Utils.JourneyData.FillJourneyCombo(cmbFxJourney, journeys, "(first special journey)",
+                j => j.Type == Journey.Special || j.Type == Journey.EventType, "");
         }
 
         private void LstGroupEffects_SelectedIndexChanged(object sender, EventArgs e)
@@ -1315,6 +1322,7 @@ namespace OmnipetModuleEditor.Tabs
             numFxAmount.Value = Math.Max(numFxAmount.Minimum, Math.Min(numFxAmount.Maximum, selectedEffect.Amount ?? 1));
             numFxArea.Value = Math.Max(numFxArea.Minimum, Math.Min(numFxArea.Maximum, selectedEffect.Area ?? 1));
             numFxRound.Value = Math.Max(numFxRound.Minimum, Math.Min(numFxRound.Maximum, selectedEffect.Round ?? 1));
+            OmnipetModuleEditor.Utils.JourneyData.SelectJourney(cmbFxJourney, selectedEffect.Journey);
             cmbFxUnlock.SelectedItem = selectedEffect.Unlock;
             numFxVersion.Value = Math.Max(-1, Math.Min(99, selectedEffect.Version));
             UpdateEffectFieldVisibility();
@@ -1330,6 +1338,7 @@ namespace OmnipetModuleEditor.Tabs
             lblFxAmount.Visible = numFxAmount.Visible = isItem || isDna;
             lblFxArea.Visible = numFxArea.Visible = isEnc;
             lblFxRound.Visible = numFxRound.Visible = isEnc;
+            lblFxJourney.Visible = cmbFxJourney.Visible = isEnc;
             lblFxUnlock.Visible = cmbFxUnlock.Visible = isUnlock;
         }
 
@@ -1343,6 +1352,8 @@ namespace OmnipetModuleEditor.Tabs
             selectedEffect.Amount = (type == "Item" || type == "DNA") ? (int?)numFxAmount.Value : null;
             selectedEffect.Area = type == "Encounter" ? (int?)numFxArea.Value : null;
             selectedEffect.Round = type == "Encounter" ? (int?)numFxRound.Value : null;
+            string journey = OmnipetModuleEditor.Utils.JourneyData.SelectedKey(cmbFxJourney);
+            selectedEffect.Journey = type == "Encounter" && journey != "" ? journey : null;
             selectedEffect.Unlock = type == "Unlock" ? cmbFxUnlock.SelectedItem?.ToString() : null;
             selectedEffect.Version = (int)numFxVersion.Value;
             int keep = lstGroupEffects.SelectedIndex;
@@ -1405,15 +1416,14 @@ namespace OmnipetModuleEditor.Tabs
 
             var leftPanel = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 2, ColumnCount = 1 };
             leftPanel.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
-            leftPanel.RowStyles.Add(new RowStyle(SizeType.Absolute, 40F));
+            leftPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
             lstPacks = new ListBox { Dock = DockStyle.Fill, Font = new Font(FontFamily.GenericSansSerif, 10) };
             lstPacks.SelectedIndexChanged += LstPacks_SelectedIndexChanged;
             leftPanel.Controls.Add(lstPacks, 0, 0);
 
-            var btns = new FlowLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(2) };
-            var btnAdd = new Button { Text = "Add", Width = 70 };
-            var btnRemove = new Button { Text = "Remove", Width = 70 };
+            var btnAdd = new Button { Text = "Add" };
+            var btnRemove = new Button { Text = "Remove" };
             btnAdd.Click += (s, e) =>
             {
                 var pack = new CardPack { Id = Guid.NewGuid().ToString(), Name = "New Pack", CardsPerPack = 5 };
@@ -1432,8 +1442,7 @@ namespace OmnipetModuleEditor.Tabs
                 selectedPack = null;
                 PopulatePackList();
             };
-            btns.Controls.AddRange(new Control[] { btnAdd, btnRemove });
-            leftPanel.Controls.Add(btns, 0, 1);
+            leftPanel.Controls.Add(LayoutStandards.ListButtonRow(lstPacks, btnAdd, btnRemove), 0, 1);
             mainLayout.Controls.Add(leftPanel, 0, 0);
 
             var right = new TableLayoutPanel
@@ -1520,10 +1529,9 @@ namespace OmnipetModuleEditor.Tabs
             for (int i = 0; i < 5; i++) right.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             right.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
 
-            var packBtns = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true };
-            var btnEntryAdd = new Button { Text = "Add Card", Width = 90, Margin = new Padding(4) };
-            var btnBulk = new Button { Text = "Add All of Type/Series…", Width = 160, Margin = new Padding(4) };
-            var btnPackSave = new Button { Text = "Save", Width = 80, Margin = new Padding(4) };
+            var btnEntryAdd = new Button { Text = "Add Card" };
+            var btnBulk = new Button { Text = "Add All of Type/Series…" };
+            var btnPackSave = new Button { Text = "Save" };
             btnEntryAdd.Click += (s, e) =>
             {
                 if (selectedPack == null || packBinding == null) return;
@@ -1533,11 +1541,10 @@ namespace OmnipetModuleEditor.Tabs
             };
             btnBulk.Click += (s, e) => BulkAddToPack();
             btnPackSave.Click += (s, e) => ApplyPackFields(true);
-            packBtns.Controls.AddRange(new Control[] { btnEntryAdd, btnBulk, btnPackSave });
             right.Controls.Add(new Label(), 0, row);
-            right.Controls.Add(packBtns, 1, row++);
+            right.Controls.Add(LayoutStandards.ListButtonRow(gridPack, btnEntryAdd, btnBulk, btnPackSave), 1, row++);
 
-            mainLayout.Controls.Add(right, 1, 0);
+            mainLayout.Controls.Add(LayoutStandards.ScrollHost(right), 1, 0);
             return mainLayout;
         }
 

@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Linq;
 using System.Windows.Forms;
+using OmnipetModuleEditor.Utils;
 
 namespace OmnipetModuleEditor
 {
@@ -48,6 +49,7 @@ namespace OmnipetModuleEditor
         {
             this.Text = $"Evolution Order — {petName}";
             this.Size = new Size(680, 640);
+            FormFit.FitOnLoad(this);
             this.MinimizeBox = false;
             this.MaximizeBox = false;
             this.StartPosition = FormStartPosition.CenterParent;

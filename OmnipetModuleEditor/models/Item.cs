@@ -38,11 +38,27 @@ namespace OmnipetModuleEditor.Models
         [JsonPropertyName("weight_gain")]
         public int WeightGain { get; set; }
 
-        /// <summary>The item is discarded at midnight rather than kept. The
-        /// Digimon Twin's special foods all revert to Protein at 00:00, so
-        /// they cannot be hoarded.</summary>
+        /// <summary>The item's diet group, 1-8 (the editor's colour chips),
+        /// or 0 for none, left out of the file: each pet that takes it eats
+        /// one meal of that group, counted for its form and for its life,
+        /// which a route's diet and total_diet read (the DinoKun's meat,
+        /// plants and noodles).</summary>
+        [JsonPropertyName("diet_group")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        public int DietGroup { get; set; }
+
+        /// <summary>The item leaves the inventory at midnight rather than
+        /// being kept: the Digimon Twin's special foods, so they cannot be
+        /// hoarded.</summary>
         [JsonPropertyName("expires_at_midnight")]
         public bool ExpiresAtMidnight { get; set; } = false;
+
+        /// <summary>The item counts as used the moment an Event Communication
+        /// gives it, its count outlives an evolution, and it is not offered
+        /// in the Armor / Item menu (the Digimon Twin's Bomb).</summary>
+        [JsonPropertyName("counts_on_receive")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        public bool CountsOnReceive { get; set; }
 
         /// <summary>What the item puts on its module's battle wire while its
         /// status_boost is active; 0 sends nothing. On the Digivice iC wire it
@@ -83,12 +99,33 @@ namespace OmnipetModuleEditor.Models
         [JsonPropertyName("reusable")]
         public bool Reusable { get; set; } = false;
 
+        /// <summary>Always in the inventory while the module is installed,
+        /// without a count, and never used up: a device's own foods, as the
+        /// game's Food and Vitamin (the DinoKun's). Left out of the file
+        /// when off.</summary>
+        [JsonPropertyName("permanent")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        public bool Permanent { get; set; }
+
+        /// <summary>Eaten even when the meter it fills is full, and weighs as
+        /// much (2026-12-20): the original Tamagotchi's snack. Left out of the
+        /// file when off.</summary>
+        [JsonPropertyName("never_refused")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        public bool NeverRefused { get; set; }
+
         /// <summary>What an evolve item turns a pet into (a monster name on
-        /// the pet's version), or the battle.json special encounter an
-        /// encounter item starts (the enemy's name). Null, and left out of
+        /// the pet's version), or the pet an encounter item fights (a round
+        /// pet's name in a special or event journey). Null, and left out of
         /// the file, when unused.</summary>
         [JsonPropertyName("target")]
         public string Target { get; set; }
+
+        /// <summary>For encounter: the journey (battle.json id) to look for
+        /// Target in. Null: the first special or event round holding it.</summary>
+        [JsonPropertyName("journey")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string Journey { get; set; }
 
         /// <summary>The lowest stage that can take the item, 0 for any: the
         /// iC's hidden-Ultimate items work from Child (3), its Aura on
@@ -141,19 +178,24 @@ namespace OmnipetModuleEditor.Models
     }
 
     /// <summary>What using an item does. currency pays Amount of the item's
-    /// Currency; devolve returns the pet to the form it evolved from. The
+    /// Currency; devolve takes the pet back a stage, to a random form of it
+    /// that no item is needed for (the form it came from where the routes
+    /// name none). The
     /// Digivice iC's: cure heals the Status ailment (sick, injury, or empty
     /// for either); bedding sleeps the pet Amount minutes, heals it and
     /// forgives one care mistake; accessory is worn (Status head, face or
     /// aura) until used again; closeup brings the Digimon up to the screen;
-    /// evolve turns the pet into Target; random_evolve into one of the
-    /// next-stage forms its routes lead to; encounter starts the special
+    /// evolve turns the pet into Target; random_evolve into a random
+    /// next-stage form no item is needed for; encounter starts the special
     /// encounter named Target; bundle hands over the items of its extra
     /// rows of effect item (the iC 20X's Weapon MAX). The Vital Bracelet
     /// BE's: multiplier multiplies the pet's gains of Status (comma-separated
     /// pp, bp, ap, hp, vp) by Amount for Boost Time minutes, one at a time;
     /// training_limit adds Amount minutes to a Limit timer Omnipet does not
-    /// have yet (catalogued, refused in the game).</summary>
+    /// have yet (catalogued, refused in the game). The Digimon Twin's:
+    /// timer_evolve runs the evolution check now; on a lost % roll the pet
+    /// can never evolve normally again, and with no route met the item is
+    /// refused and kept. It uses no Status or Amount.</summary>
     public enum EffectEnum
     {
         status_change,
@@ -169,6 +211,7 @@ namespace OmnipetModuleEditor.Models
         closeup,
         evolve,
         random_evolve,
+        timer_evolve,
         encounter,
         bundle,
         multiplier,
@@ -179,6 +222,10 @@ namespace OmnipetModuleEditor.Models
     {
         hunger,
         strength,
+        // The need meters (the game's utils/need_meters.py): eaten like a
+        // food; refused where the module's Visible Stats lacks the meter.
+        thirst,
+        happiness,
         hp,
         attack,
         xai_roll,

@@ -47,6 +47,16 @@ namespace OmnipetModuleEditor.Models
         [JsonPropertyName("energy")]
         public int Energy { get; set; }
 
+        /// <summary>The Digivice Burst's Burst Points (BP) maximum: 200 on
+        /// every Digimon that can Burst Evolve (its Status page shows a
+        /// ten-segment meter and "190/200"). The Air Signal minigame spends
+        /// BP in battle and the Air Signal training earns it back. 0, and
+        /// left out of the file, for a Digimon with no BP (no Air Signal,
+        /// nothing shown).</summary>
+        [JsonPropertyName("burst_points")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        public int BurstPoints { get; set; }
+
         [JsonPropertyName("min_weight")]
         public int MinWeight { get; set; }
 
@@ -61,6 +71,41 @@ namespace OmnipetModuleEditor.Models
 
         [JsonPropertyName("strength_loss")]
         public int StrengthLoss { get; set; }
+
+        /// <summary>Minutes one point of Thirst or Happiness lasts in this
+        /// form (2026-12-18; the game's utils/need_meters.py), drained awake
+        /// only where the module's Visible Stats names the meter. 0, and left
+        /// out of the file: it never drains.</summary>
+        [JsonPropertyName("thirst_loss")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        public int ThirstLoss { get; set; }
+
+        [JsonPropertyName("happiness_loss")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        public int HappinessLoss { get; set; }
+
+        /// <summary>Discipline (2026-12-20; the original Tamagotchi's; the
+        /// game's utils/discipline.py), where the module's Visible Stats names
+        /// it: the points of Hunger, Strength, Thirst and Happiness this form
+        /// loses between two thoughts of misbehaving. 0, and left out of the
+        /// file: it never does.</summary>
+        [JsonPropertyName("discipline_drops")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        public int DisciplineDrops { get; set; }
+
+        /// <summary>The Discipline, in percent, this form begins with. Null,
+        /// and left out of the file: it keeps what it had.</summary>
+        [JsonPropertyName("discipline_start")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public int? DisciplineStart { get; set; }
+
+        /// <summary>Awake minutes this form stays well: then it falls sick by
+        /// itself, and again as long after each cure (2026-12-20; the original
+        /// Tamagotchi's; the game's utils/ailments.py). 0, and left out of the
+        /// file: never.</summary>
+        [JsonPropertyName("sickness_time")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        public int SicknessTime { get; set; }
 
         [JsonPropertyName("heal_doses")]
         public int HealDoses { get; set; }
@@ -157,7 +202,7 @@ namespace OmnipetModuleEditor.Models
         [JsonPropertyName("evolve")]
         public List<Evolution> Evolve { get; set; }
 
-        /// <summary>Battle-only temporary evolutions (Mode Change / Xros).</summary>
+        /// <summary>Battle-only temporary evolutions (Mode Change / Xros / Burst).</summary>
         [JsonPropertyName("temporary-evolution")]
         public List<TempEvolution> TempEvolve { get; set; }
 

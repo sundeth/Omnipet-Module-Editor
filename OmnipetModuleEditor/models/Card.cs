@@ -204,6 +204,11 @@ namespace OmnipetModuleEditor.Models
         [JsonPropertyName("round")]
         public int? Round { get; set; }
 
+        /// <summary>The journey (battle.json id) Area/Round are in; null,
+        /// the module's first special journey.</summary>
+        [JsonPropertyName("journey")]
+        public string Journey { get; set; }
+
         // Unlock
         [JsonPropertyName("unlock")]
         public string Unlock { get; set; }
@@ -222,7 +227,7 @@ namespace OmnipetModuleEditor.Models
                 {
                     case "Item": desc = $"Item: {Item} x{Amount ?? 1}"; break;
                     case "DNA": desc = $"DigiSoul: {Dna} x{Amount ?? 1}"; break;
-                    case "Encounter": desc = $"Encounter: area {Area ?? 0}, round {Round ?? 0}"; break;
+                    case "Encounter": desc = $"Encounter: {(string.IsNullOrEmpty(Journey) ? "" : Journey + " ")}area {Area ?? 0}, round {Round ?? 0}"; break;
                     case "Unlock": desc = $"Unlock: {Unlock}"; break;
                     default: desc = Type ?? "?"; break;
                 }

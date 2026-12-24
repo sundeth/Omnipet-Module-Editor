@@ -57,7 +57,7 @@ namespace OmnipetModuleEditor.docgenerators
                         <a href='home.html' target='module-content' class='active'>Module Info</a>
                         <a href='unlocks.html' target='module-content'>Unlocks</a>
                         <a href='charts.html' target='module-content'>Charts</a>
-                        <a href='enemies.html' target='module-content'>Enemies</a>
+                        <a href='enemies.html' target='module-content'>Journeys</a>
                         <a href='items.html' target='module-content'>Items</a>
                         <a href='module.html' target='module-content'>Module Data</a>
                     </div>
@@ -82,6 +82,7 @@ namespace OmnipetModuleEditor.docgenerators
                     <div class='module-info'>
                         <h1>#MODULENAME</h1>
                         <p class='version'>Version: #MODULEVERSION</p>
+                        #MODULEREQUIRESLINE
                         <p class='author'>Author: #MODULEAUTHOR</p>
                         <p class='description'>#MODULEDESCRIPTION</p>
                     </div>
@@ -399,6 +400,7 @@ namespace OmnipetModuleEditor.docgenerators
                     addAttackRow('ATK Alt', pet.atkAlt, 'Alternative attack animation ID. Used for secondary attacks or special moves.');
                     addRow('Time', pet.time + ' hours', 'Evolution timer in hours. Pet evolves when this time expires (if evolution requirements are met).');
                     addRow('Energy', pet.energy, 'Maximum DP (energy) capacity. DP is consumed during battles and training.');
+                    if (pet.burstPoints) addRow('Burst Points', pet.burstPoints, 'Maximum Burst Points (BP) of the Digivice Burst, spent by the Air Signal in battle.');
                     addRow('Min Weight', pet.minWeight, 'Minimum weight threshold. Weight affects evolution paths and battle performance.');
                     if (pet.evolWeight > pet.minWeight) addRow('Evol Weight', pet.evolWeight, 'Evolution weight. Determines the starting weight of a pet after evolution.');
                     addRow('Stomach', pet.stomach, 'Hunger capacity. Determines how much food the pet can eat before becoming full.');
@@ -419,7 +421,7 @@ namespace OmnipetModuleEditor.docgenerators
                     if (pet.encounterTimeGroup != null) addRow('Encounter Time Group', pet.encounterTimeGroup, 'The schedule of random encounters this form uses.');
                     if (pet.encounterOpponentGroup != null) addRow('Encounter Opponent Group', pet.encounterOpponentGroup, 'The pool random-encounter opponents come from.');
                     if (pet.encounterChances && pet.encounterChances.length) addRow('Encounter Chances', pet.encounterChances.map(v => v == null ? '-' : v + '%').join(', '), 'Chance of a random encounter at each of its times.');
-                    if (pet.temporaryEvolutions && pet.temporaryEvolutions.length) addRow('Temporary Evolutions', pet.temporaryEvolutions.map(t => t.to + (t.type ? ' [' + t.type + ']' : '') + (t.megahit ? ' (Megahit)' : '') + (t.friendCount ? ' (friends ' + t.friendCount.join('-') + ')' : '') + (t.battleArea ? ' (area ' + t.battleArea.join('-') + ')' : '') + (t.xrosCost ? ' (' + t.xrosCost + ' DP)' : '')).join(', '), 'Battle-only forms (DigiXros, Burst, mode changes) and what triggers them.');
+                    if (pet.temporaryEvolutions && pet.temporaryEvolutions.length) addRow('Temporary Evolutions', pet.temporaryEvolutions.map(t => t.to + (t.type ? ' [' + t.type + ']' : '') + (t.megahit ? ' (Megahit)' : '') + (t.friendCount ? ' (friends ' + t.friendCount.join('-') + ')' : '') + (t.battleArea ? ' (area ' + t.battleArea.join('-') + ')' : '') + (t.xrosCost ? ' (' + t.xrosCost + ' DP)' : '') + (t.type === 'Burst' && t.airSignal ? ' (Air Signal ' + t.airSignal.join('-') + ')' : '')).join(', '), 'Battle-only forms (DigiXros, Burst, mode changes) and what triggers them.');
                     
                     body.innerHTML = bodyHtml;
                     document.getElementById('pet-modal').style.display = 'flex';
@@ -513,12 +515,12 @@ namespace OmnipetModuleEditor.docgenerators
         <html lang='en'>
         <head>
             <meta charset='UTF-8'>
-            <title>Battle Enemies</title>
+            <title>Journeys</title>
             <link rel='stylesheet' href='module.css'>
         </head>
         <body>
             <div class='page-content'>
-                <h1>Battle Enemies</h1>
+                <h1>Journeys</h1>
                 <div id='enemies-container'>#ENEMIESDATA</div>
             </div>
         </body>
@@ -932,15 +934,14 @@ namespace OmnipetModuleEditor.docgenerators
 
         public static string GetPetSprite(string petName, OmnipetModuleEditor.Models.Module module)
         {
-            // Use fixed name format instead of module.NameFormat
-            string spriteName = GetPetFolderName(petName, null);
+            string spriteName = GetPetFolderName(petName, module);
             return $"../monsters/{spriteName}/0.png";
         }
 
         public static string GetPetFolderName(string petName, OmnipetModuleEditor.Models.Module module)
         {
-            // Use fixed name format regardless of module
-            return PetUtils.FixedNameFormat.Replace("$", CleanPetId(petName));
+            // The module's own name format ("$_dmc" when it has none)
+            return PetUtils.NameFormatOf(module).Replace("$", CleanPetId(petName));
         }
 
         public static string CleanPetId(string petName)

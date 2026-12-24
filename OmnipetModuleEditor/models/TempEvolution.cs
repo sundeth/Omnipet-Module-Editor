@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Text.Json.Serialization;
 
@@ -11,13 +12,40 @@ namespace OmnipetModuleEditor.Models
     /// </summary>
     public class TempEvolution
     {
+        /// <summary>A form chosen in the pre-battle chooser.</summary>
         public const string TYPE_MODE_CHANGE = "Mode Change";
+        /// <summary>A DigiXros (Xros Wars), chosen in the pre-battle chooser.</summary>
         public const string TYPE_XROS = "Xros";
+        /// <summary>A Burst Evolution, given by the Digivice Burst's Air Signal
+        /// minigame (played before the battle's charge) and never offered in
+        /// the pre-battle chooser. The Air Signal's result picks the form, by
+        /// each entry's <see cref="AirSignal"/> range.</summary>
+        public const string TYPE_BURST = "Burst";
+        /// <summary>Every type the editor offers, in its list's order.</summary>
+        public static readonly string[] TYPES =
+        {
+            TYPE_MODE_CHANGE, TYPE_XROS, TYPE_BURST
+        };
+
+        /// <summary>The Burst classes an earlier editor wrote (V-Jump, March
+        /// 2007: Burst 1, Burst 2, Full Burst, and the Ultimates' Burst Mode);
+        /// the Air Signal range now tells them apart, so all read as Burst.</summary>
+        private static readonly string[] LEGACY_BURST_TYPES =
+        {
+            "Burst 1", "Burst 2", "Full Burst", "Burst Mode"
+        };
+
+        /// <summary>The type as the editor offers it: a legacy Burst class
+        /// becomes Burst; anything else is returned unchanged.</summary>
+        public static string NormalizeType(string type)
+            => Array.IndexOf(LEGACY_BURST_TYPES, type) >= 0 ? TYPE_BURST : type;
 
         [JsonPropertyName("to")]
         public string To { get; set; }
 
-        /// <summary>"Mode Change" or "Xros".</summary>
+        /// <summary>"Mode Change", "Xros" or "Burst". Mode Change and Xros
+        /// are offered in the pre-battle chooser; Burst only by the Digivice
+        /// Burst's Air Signal.</summary>
         [JsonPropertyName("type")]
         public string Type { get; set; } = TYPE_MODE_CHANGE;
 
@@ -59,6 +87,18 @@ namespace OmnipetModuleEditor.Models
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public int? XrosCost { get; set; }
 
+        /// <summary>Burst only: [min, max] Air Signal result that gives this
+        /// form; null = the Air Signal never gives it. The result (its
+        /// blocks) runs 0-15: 0-3 nothing, 4-8 Aura, 9-11 Burst Evolution 1,
+        /// 12-14 Burst Evolution 2, 15 the F-Burst (the Full Burst form and an
+        /// Aura) (read off the owner's Burst, 2026-12-02: his recordings show
+        /// MegaSeadramon -> Leviamon on a 9, Wikimon's "Level 1", and ->
+        /// Boltmon on a 12, its "Level 2"). The first entry whose range holds
+        /// the result wins.</summary>
+        [JsonPropertyName("air_signal")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public int[] AirSignal { get; set; }
+
         /// <summary>Xros only: background file name (no extension) from the
         /// module's backgrounds folder, shown during the xros animation.</summary>
         [JsonPropertyName("background")]
@@ -68,6 +108,14 @@ namespace OmnipetModuleEditor.Models
         /// module's animations folder) played during the xros animation.</summary>
         [JsonPropertyName("animation")]
         public string Animation { get; set; }
+
+        /// <summary>Song played over the transformation instead of the device
+        /// sounds: a song name, the module's own music/ first, then the
+        /// game's assets/music/ (DMXW's DigiXros, "xros_heart"); null keeps
+        /// the device sounds.</summary>
+        [JsonPropertyName("music")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string Music { get; set; }
 
         public TempEvolution Clone()
         {
@@ -82,8 +130,10 @@ namespace OmnipetModuleEditor.Models
                 FriendCount = FriendCount != null ? (int[])FriendCount.Clone() : null,
                 BattleArea = BattleArea != null ? (int[])BattleArea.Clone() : null,
                 XrosCost = XrosCost,
+                AirSignal = AirSignal != null ? (int[])AirSignal.Clone() : null,
                 Background = Background,
                 Animation = Animation,
+                Music = Music,
             };
         }
     }

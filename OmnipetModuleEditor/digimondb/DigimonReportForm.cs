@@ -1,6 +1,7 @@
 using System;
 using System.Drawing;
 using System.Windows.Forms;
+using OmnipetModuleEditor.Utils;
 
 namespace OmnipetModuleEditor.DigimonSync
 {
@@ -22,6 +23,7 @@ namespace OmnipetModuleEditor.DigimonSync
 
             this.Text = title;
             this.Size = new Size(820, 600);
+            FormFit.FitOnLoad(this);
             this.StartPosition = FormStartPosition.CenterParent;
             this.MinimizeBox = false;
             this.MaximizeBox = true;

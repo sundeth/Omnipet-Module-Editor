@@ -384,6 +384,7 @@
             addAttackRow('ATK Alt', pet.atkAlt, 'Alternative attack animation ID. Used for secondary attacks or special moves.');
             addRow('Time', pet.time + ' hours', 'Evolution timer in hours. Pet evolves when this time expires (if evolution requirements are met).');
             addRow('Energy', pet.energy, 'Maximum DP (energy) capacity. DP is consumed during battles and training.');
+            if (pet.burstPoints) addRow('Burst Points', pet.burstPoints, 'Maximum Burst Points (BP) of the Digivice Burst, spent by the Air Signal in battle.');
             addRow('Min Weight', pet.minWeight, 'Minimum weight threshold. Weight can cause sickness when reaches 99g. Can be lost through training, but never below the minimum.');
             if (pet.evolWeight > pet.minWeight) addRow('Evol Weight', pet.evolWeight, 'Evolution weight. Determines the starting weight of a pet after evolution.');
             addRow('Stomach', pet.stomach, 'Hunger capacity. Determines how much food the pet can eat before becoming full.');

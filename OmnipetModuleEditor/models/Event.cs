@@ -48,6 +48,14 @@ namespace OmnipetModuleEditor.Models
         [JsonPropertyName("round")]
         public int? Round { get; set; }
 
+        /// <summary>EnemyBattle, PoolBattle, BattleRun: the journey (battle.json
+        /// id) its Area/Round are in; null, the module's first special
+        /// journey. FriendBattle: the journey whose friend-marked pets it
+        /// offers; null, any journey.</summary>
+        [JsonPropertyName("journey")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string Journey { get; set; }
+
         [JsonPropertyName("item")]
         public string Item { get; set; }
 
@@ -157,7 +165,93 @@ namespace OmnipetModuleEditor.Models
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
         public bool UntilFriend { get; set; }
 
+        /// <summary>An event chain: the id of the event whose battle must
+        /// have been won first (module-wide, like the Friends). Null for
+        /// none. The Digimon Mini Xros Wars: "Defeat Greymon (2010) in an
+        /// Event Battle and win one more battle of any type".</summary>
+        [JsonPropertyName("after_event")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string AfterEvent { get; set; }
+
+        /// <summary>With After Event: the battles of any type to win after
+        /// it. Null (left out of the file) means 1.</summary>
+        [JsonPropertyName("after_event_wins")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public int? AfterEventWins { get; set; }
+
+        /// <summary>The event ends when its own battle is won.</summary>
+        [JsonPropertyName("once")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        public bool Once { get; set; }
+
+        /// <summary>Only for pets of at least this stage (0: any). DMXW's
+        /// Ballistamon: "Evolve into Stage III or higher".</summary>
+        [JsonPropertyName("min_stage")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        public int MinStage { get; set; }
+
+        /// <summary>Only for pets with at least this much effort (0: any).
+        /// DMXW: one a training, since the pet last evolved ("train at
+        /// least 5 times").</summary>
+        [JsonPropertyName("min_effort")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        public int MinEffort { get; set; }
+
+        /// <summary>Only for pets of these names; null for any. DMXW's
+        /// Armamon: a World 20 cleared as OmniShoutmon, ZeigGreymon or
+        /// Arresterdramon.</summary>
+        [JsonPropertyName("forms")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public List<string> Forms { get; set; }
+
         // Grid helpers: the lists as "1, 2" text. Not in the file.
+
+        /// <summary>Journey for the grid's drop-down: "" is none.</summary>
+        [JsonIgnore]
+        public string JourneyKey
+        {
+            get => Journey ?? "";
+            set => Journey = string.IsNullOrEmpty(value) ? null : value;
+        }
+
+        /// <summary>After Event for the grid's drop-down: "" is none.</summary>
+        [JsonIgnore]
+        public string AfterEventKey
+        {
+            get => AfterEvent ?? "";
+            set => AfterEvent = string.IsNullOrEmpty(value) ? null : value;
+        }
+
+        [JsonIgnore]
+        public string AfterEventWinsText
+        {
+            get { return AfterEventWins?.ToString() ?? ""; }
+            set { var v = ParseInts(value); AfterEventWins = v.Count > 0 ? v[0] : (int?)null; }
+        }
+
+        /// <summary>Forms as "a, b" for the grid.</summary>
+        [JsonIgnore]
+        public string FormsText
+        {
+            get { return Forms == null ? "" : string.Join(", ", Forms); }
+            set
+            {
+                var names = new List<string>();
+                foreach (var part in (value ?? "").Split(','))
+                    if (part.Trim().Length > 0) names.Add(part.Trim());
+                Forms = names.Count > 0 ? names : null;
+            }
+        }
+
+        /// <summary>The event types with a battle to win.</summary>
+        [JsonIgnore]
+        public bool HasBattle => FightsJourney || Type == EventType.CardBattle;
+
+        /// <summary>The event types that fight a journey's pets.</summary>
+        [JsonIgnore]
+        public bool FightsJourney =>
+            Type == EventType.EnemyBattle || Type == EventType.FriendBattle ||
+            Type == EventType.PoolBattle || Type == EventType.BattleRun;
 
         [JsonIgnore]
         public string VersionsText

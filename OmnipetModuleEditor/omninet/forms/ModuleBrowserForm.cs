@@ -216,8 +216,11 @@ namespace OmnipetModuleEditor.OmniNet
 
                 string ownership = _ownership.TryGetValue(mod.id ?? "", out var o) ? o : "-";
 
+                bool tooNew = mod.compatible == false;
                 string action;
-                if (installedVersion == null)
+                if (tooNew)
+                    action = "";
+                else if (installedVersion == null)
                     action = "Download";
                 else if (installedVersion != mod.version)
                     action = "Update";
@@ -234,8 +237,15 @@ namespace OmnipetModuleEditor.OmniNet
                     action);
                 grid.Rows[rowIdx].Tag = mod;
 
+                // A module for a newer game than this editor's: greyed, not downloaded.
+                if (tooNew)
+                {
+                    grid.Rows[rowIdx].DefaultCellStyle.ForeColor = SystemColors.GrayText;
+                    foreach (DataGridViewCell cell in grid.Rows[rowIdx].Cells)
+                        cell.ToolTipText = NeedsNewer(mod);
+                }
                 // Subtle highlight when an update is available.
-                if (installedVersion != null && installedVersion != mod.version)
+                else if (installedVersion != null && installedVersion != mod.version)
                     grid.Rows[rowIdx].DefaultCellStyle.BackColor = Color.FromArgb(255, 250, 220);
             }
         }
@@ -253,6 +263,12 @@ namespace OmnipetModuleEditor.OmniNet
             var mod = grid.Rows[e.RowIndex].Tag as ModuleListItem;
             if (mod == null)
                 return;
+            if (mod.compatible == false)
+            {
+                lblStatus.ForeColor = SystemColors.ControlText;
+                lblStatus.Text = $"{mod.name}: {NeedsNewer(mod)}";
+                return;
+            }
 
             string targetFolder = SafeFolderName(mod.name, mod.id);
             if (!string.IsNullOrEmpty(_currentModuleFolder) &&
@@ -319,6 +335,12 @@ namespace OmnipetModuleEditor.OmniNet
                 btnRefresh.Enabled = true;
             }
         }
+
+        /// <summary>Why a module cannot be downloaded here.</summary>
+        private static string NeedsNewer(ModuleListItem mod) =>
+            string.IsNullOrWhiteSpace(mod.min_game_version)
+                ? "Needs a newer Omnipet. Update the Module Editor to open it."
+                : $"Needs Omnipet {mod.min_game_version}. Update the Module Editor to open it.";
 
         /// <summary>
         /// Folder name used on disk — sanitized display name (matches the

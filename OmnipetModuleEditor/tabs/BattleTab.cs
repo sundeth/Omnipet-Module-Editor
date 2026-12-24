@@ -1,4 +1,3 @@
-using OmnipetModuleEditor.Controls;
 using OmnipetModuleEditor.Models;
 using OmnipetModuleEditor.Utils;
 using System;
@@ -7,139 +6,81 @@ using System.Drawing;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
-using System.Threading;
-using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace OmnipetModuleEditor.Tabs
 {
     /// <summary>
-    /// Tab for managing and editing battle enemies in the module.
+    /// The module's journeys (battle.json format 2): every enemy encounter
+    /// is a journey of areas, rounds and pets. The list on the left, the
+    /// selected journey's settings on the right; Edit Journey opens its
+    /// areas, rounds and pets. A 1.0 battle.json ({"enemies": [...]}) is
+    /// converted when the module is opened (an adventure and a special
+    /// journey, as the game converts it) and saved as format 2. An unedited
+    /// format-2 file is left as it is on disk.
     /// </summary>
     public partial class BattleTab : UserControl, IListClipboardTarget
     {
-        // Fields
-        private List<BattleEnemy> enemies;
         private string modulePath;
         private Module module;
-        private EnemyListPanel enemyListPanel;
-        private EnemyEditPanel enemyEditPanel;
-        private BattleEnemy copiedEnemy = null;
-        private Button btnFastEditor;
-        private Button btnSpecialEncounters;
-        private PetSpritePanel spritePanel;
-        private BattleEnemy selectedEnemy = null;
-        private int lastSearchIndex = -1;
-        private string lastSearchText = "";
-        private CancellationTokenSource _spriteLoadCts;
+        private JourneyLoad loaded = new JourneyLoad();
+        private List<Journey> journeys = new List<Journey>();
+        /// <summary>Journeys added since the last save: only their id can
+        /// change (events, items, cards, codes, unlocks and saved progress
+        /// point at an id).</summary>
+        private readonly HashSet<Journey> newJourneys = new HashSet<Journey>();
+        private Journey selected;
+        private Journey copied;
+        private bool filling;
 
-        /// <summary>
-        /// Initializes a new instance of the <see cref="BattleTab"/> class.
-        /// </summary>
+        private Dictionary<string, Image> iconThumbs = new Dictionary<string, Image>(StringComparer.OrdinalIgnoreCase);
+        private Image battleIcon;
+        private EvolutionSongs.Library songs = new EvolutionSongs.Library();
+
+        private ListView lstJourneys;
+        private ImageList journeyImages;
+        private Button btnAdd, btnRemove, btnUp, btnDown, btnEdit;
+        private TableLayoutPanel fields;
+        private TextBox txtId, txtName;
+        private ComboBox cmbType, cmbIcon, cmbUnlock, cmbMusic, cmbBossMusic, cmbBackground, cmbBossBackground, cmbStyle, cmbMinigame;
+        private CheckBox chkSequential;
+        private Label lblIdNote, lblSummary, lblLoadNote;
+        private Panel iconHost, musicHost, bossMusicHost, backgroundHost, bossBackgroundHost;
+        private List<string> backgrounds = new List<string>();
+
+        private readonly ToolTip tips = new ToolTip
+        {
+            AutoPopDelay = 20000,
+            InitialDelay = 300,
+            ReshowDelay = 200,
+            ShowAlways = true
+        };
+
         public BattleTab()
         {
             InitializeComponent();
-            enemyListPanel.BtnRemove.Click += BtnRemove_Click;
-            enemyListPanel.BtnCopy.Click += BtnCopy_Click;
-            enemyListPanel.BtnPaste.Click += BtnPaste_Click;
-            enemyListPanel.BtnAdd.Click += BtnAdd_Click;
-            btnFastEditor.Click += BtnFastEditor_Click;
-            btnSpecialEncounters.Click += BtnSpecialEncounters_Click;
-            // Currencies may have been added on the Shop/Currencies tab since.
-            this.VisibleChanged += (s, e) =>
+            // Unlocks may have been added on the Module tab since.
+            VisibleChanged += (s, e) =>
             {
                 if (Visible && !string.IsNullOrEmpty(modulePath))
-                    enemyEditPanel.LoadCurrencies(CurrencyNames());
+                    FillUnlockCombo();
             };
-            enemyListPanel.BtnGo.Click += (s, e) => SearchGo();
-            enemyListPanel.BtnPrev.Click += (s, e) => SearchPrevNext(-1);
-            enemyListPanel.BtnNext.Click += (s, e) => SearchPrevNext(1);
-            enemyListPanel.TxtSearch.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) { SearchGo(); e.SuppressKeyPress = true; } };
-            enemyListPanel.VirtualList.ItemSelected += (s, enemy) => SelectEnemy(enemy);
         }
 
-        #region Initialization
-
-        /// <summary>
-        /// Initializes the layout and child controls.
-        /// </summary>
-        private void InitializeComponent()
-        {
-            this.SuspendLayout();
-
-            var mainLayout = new TableLayoutPanel
-            {
-                Dock = DockStyle.Fill,
-                ColumnCount = 2,
-                RowCount = 1,
-                Padding = new Padding(8),
-                BackColor = SystemColors.Control
-            };
-            mainLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 320));
-            mainLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 70F));
-
-            enemyListPanel = new EnemyListPanel();
-            enemyListPanel.Width = 320;
-            enemyListPanel.MinimumSize = new Size(320, 0);
-
-            var rightPanel = new Panel { Dock = DockStyle.Fill, Padding = new Padding(0) };
-
-            spritePanel = new PetSpritePanel
-            {
-                Dock = DockStyle.Top,
-                Height = 150
-            };
-
-            enemyEditPanel = new EnemyEditPanel
-            {
-                Dock = DockStyle.Fill
-            };
-
-            btnFastEditor = new Button
-            {
-                Text = Properties.Resources.BattleTab_Button_FastEditor ?? "Fast Editor",
-                Width = 140,
-                Height = 32,
-                Margin = new Padding(8, 16, 8, 8),
-                Anchor = AnchorStyles.Right
-            };
-            btnSpecialEncounters = new Button
-            {
-                Text = "Special Encounters",
-                Width = 160,
-                Height = 32,
-                Margin = new Padding(8, 16, 8, 8),
-                Anchor = AnchorStyles.Right
-            };
-            var bottomPanel = new FlowLayoutPanel
-            {
-                Dock = DockStyle.Bottom,
-                FlowDirection = FlowDirection.RightToLeft,
-                AutoSize = true
-            };
-            bottomPanel.Controls.Add(btnFastEditor);
-            bottomPanel.Controls.Add(btnSpecialEncounters);
-
-            rightPanel.Controls.Add(enemyEditPanel);
-            rightPanel.Controls.Add(spritePanel);
-            rightPanel.Controls.Add(bottomPanel);
-
-            mainLayout.Controls.Add(enemyListPanel, 0, 0);
-            mainLayout.Controls.Add(rightPanel, 1, 0);
-
-            this.Controls.Add(mainLayout);
-            this.Name = "BattleTab";
-            this.Size = new Size(800, 560);
-            this.ResumeLayout(false);
-        }
-
-        #endregion
-
-        #region Public API
+        #region Providers
 
         /// <summary>The Shop/Currencies tab's currency names, saved or not.
         /// Falls back to shop.json on disk.</summary>
         public Func<IEnumerable<string>> CurrencyNamesProvider { get; set; }
+
+        /// <summary>The Module tab's unlock names, saved or not.</summary>
+        public Func<IEnumerable<string>> UnlockNamesProvider { get; set; }
+
+        /// <summary>The Items tab's item names, saved or not.</summary>
+        public Func<IEnumerable<string>> ItemNamesProvider { get; set; }
+
+        /// <summary>The Pet tab's pets, saved or not.</summary>
+        public Func<List<Pet>> PetsProvider { get; set; }
 
         private IEnumerable<string> CurrencyNames()
         {
@@ -165,58 +106,356 @@ namespace OmnipetModuleEditor.Tabs
             }
         }
 
-        /// <summary>
-        /// Sets the module path and loads enemies and related data.
-        /// </summary>
+        private IEnumerable<string> UnlockNames()
+        {
+            if (UnlockNamesProvider != null)
+                return UnlockNamesProvider();
+            return (module?.Unlocks ?? new List<Unlock>()).Select(u => u.Name);
+        }
+
+        private IEnumerable<string> ItemNames()
+        {
+            if (ItemNamesProvider != null)
+                return ItemNamesProvider();
+            string path = Path.Combine(modulePath ?? "", "item.json");
+            if (!File.Exists(path))
+                return Enumerable.Empty<string>();
+            try
+            {
+                using (var doc = JsonDocument.Parse(File.ReadAllText(path)))
+                {
+                    if (!doc.RootElement.TryGetProperty("item", out var list))
+                        return Enumerable.Empty<string>();
+                    return list.EnumerateArray()
+                        .Select(c => c.TryGetProperty("name", out var n) ? n.GetString() : null)
+                        .ToList();
+                }
+            }
+            catch
+            {
+                return Enumerable.Empty<string>();
+            }
+        }
+
+        private List<Pet> Pets() => PetsProvider?.Invoke() ?? PetUtils.LoadPetsFromJson(modulePath);
+
+        #endregion
+
+        #region Layout
+
+        private void InitializeComponent()
+        {
+            SuspendLayout();
+            Name = "BattleTab";
+            Size = new Size(800, 560);
+
+            var mainLayout = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                ColumnCount = 2,
+                RowCount = 1,
+                Padding = new Padding(8),
+                BackColor = SystemColors.Control
+            };
+            mainLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 430));
+            mainLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+
+            // Left: the journeys and their buttons.
+            var left = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                ColumnCount = 1,
+                RowCount = 3,
+                BackColor = SystemColors.ControlLight
+            };
+            left.RowStyles.Add(new RowStyle(SizeType.Absolute, 26F));
+            left.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+            left.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            left.Controls.Add(new Label
+            {
+                Text = "Journeys",
+                Dock = DockStyle.Fill,
+                Font = new Font(Font, FontStyle.Bold),
+                Padding = new Padding(6, 5, 0, 0)
+            }, 0, 0);
+
+            journeyImages = new ImageList { ImageSize = new Size(32, 32), ColorDepth = ColorDepth.Depth32Bit };
+            lstJourneys = new ListView
+            {
+                Dock = DockStyle.Fill,
+                View = View.Details,
+                FullRowSelect = true,
+                HideSelection = false,
+                MultiSelect = false,
+                SmallImageList = journeyImages,
+                HeaderStyle = ColumnHeaderStyle.Nonclickable
+            };
+            lstJourneys.Columns.Add("Name", 150);
+            lstJourneys.Columns.Add("Id", 90);
+            lstJourneys.Columns.Add("Type", 70);
+            lstJourneys.Columns.Add("Areas", 46, HorizontalAlignment.Right);
+            lstJourneys.Columns.Add("Rounds", 52, HorizontalAlignment.Right);
+            lstJourneys.SelectedIndexChanged += (s, e) =>
+            {
+                if (lstJourneys.SelectedItems.Count > 0)
+                    SelectJourney(lstJourneys.SelectedItems[0].Tag as Journey);
+            };
+            lstJourneys.DoubleClick += (s, e) => OpenJourneyEditor();
+            left.Controls.Add(lstJourneys, 0, 1);
+
+            btnAdd = new Button { Text = "Add" };
+            btnRemove = new Button { Text = "Remove" };
+            btnUp = new Button { Text = "Move Up" };
+            btnDown = new Button { Text = "Move Down" };
+            btnEdit = new Button { Text = "Edit Journey", Font = new Font(Font, FontStyle.Bold) };
+            btnAdd.Click += (s, e) => AddJourney();
+            btnRemove.Click += (s, e) => RemoveJourney();
+            btnUp.Click += (s, e) => MoveJourney(-1);
+            btnDown.Click += (s, e) => MoveJourney(1);
+            btnEdit.Click += (s, e) => OpenJourneyEditor();
+            left.Controls.Add(LayoutStandards.ListButtonRow(lstJourneys, btnAdd, btnRemove, btnUp, btnDown, btnEdit), 0, 2);
+            mainLayout.Controls.Add(left, 0, 0);
+
+            // Right: the selected journey's settings.
+            var rightScroll = new Panel { Dock = DockStyle.Fill, AutoScroll = true };
+            fields = new TableLayoutPanel
+            {
+                Dock = DockStyle.Top,
+                AutoSize = true,
+                ColumnCount = 2,
+                Padding = new Padding(12, 8, 8, 8)
+            };
+            fields.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 130F));
+            fields.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+
+            txtId = new TextBox { Width = 200 };
+            txtName = new TextBox { Width = 320 };
+            cmbType = new ComboBox { Width = 200, DropDownStyle = ComboBoxStyle.DropDownList };
+            cmbType.Items.AddRange(Journey.Types);
+            iconHost = new Panel { Width = 330, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink };
+            cmbUnlock = new ComboBox { Width = 320, DropDownStyle = ComboBoxStyle.DropDownList };
+            musicHost = new Panel { Width = 330, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink };
+            bossMusicHost = new Panel { Width = 330, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink };
+            backgroundHost = new Panel { Width = 330, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink };
+            bossBackgroundHost = new Panel { Width = 330, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink };
+            cmbStyle = new ComboBox { Width = 200, DropDownStyle = ComboBoxStyle.DropDownList };
+            cmbStyle.Items.AddRange(Journey.Styles);
+            cmbMinigame = new ComboBox { Width = 200, DropDownStyle = ComboBoxStyle.DropDownList };
+            chkSequential = new CheckBox { AutoSize = true, Text = "The rounds of an area are fought in a row" };
+            lblIdNote = new Label { AutoSize = true, ForeColor = SystemColors.GrayText, MaximumSize = new Size(420, 0) };
+
+            int row = 0;
+            void AddRow(string label, Control control, string tip)
+            {
+                var lbl = new Label
+                {
+                    Text = label,
+                    AutoSize = true,
+                    Anchor = AnchorStyles.Left,
+                    Margin = new Padding(0, 7, 4, 0)
+                };
+                control.Margin = new Padding(0, 4, 0, 0);
+                fields.Controls.Add(lbl, 0, row);
+                fields.Controls.Add(control, 1, row);
+                row++;
+                if (!string.IsNullOrEmpty(tip))
+                {
+                    tips.SetToolTip(lbl, tip);
+                    tips.SetToolTip(control, tip);
+                }
+            }
+
+            AddRow("Id:", txtId,
+                "The journey's stable id: lower case, digits and _ (adventure, xa_xb, special). Events, items, cards, codes, unlocks, devices and saved progress point at it, so it can be set only while the journey is new (until the module is saved). Never reuse or rename an id.");
+            fields.Controls.Add(lblIdNote, 1, row++);
+            AddRow("Name:", txtName, "Shown in the game's menu.");
+            AddRow("Type:", cmbType,
+                "adventure: listed in Battle > Adventure for any pet (in Progress Mode, once the module is owned); a module with an adventure journey has an adventure.  event: fought only when the module's events start it (events.json journey); several rounds allowed.  special: started by events, items, cards and codes; one round per area; a win sets the pet's special encounter flag.  Event and special journeys need a party pet of the module that can battle.");
+            AddRow("Icon:", iconHost,
+                "A PNG of the module's icons folder: the journey's button in the menu. Empty: the module's BattleIcon.png.");
+            AddRow("Unlock:", cmbUnlock,
+                "A module unlock (Module tab > Unlocks) the player must hold to see the journey. Empty: always shown.");
+            AddRow("Music:", musicHost,
+                "The song of its battles: the module's music folder first, then the game's assets/music. A round's own song plays over it. Empty: no music.");
+            AddRow("Boss Music:", bossMusicHost,
+                "The song of its boss rounds. Empty: the journey's music.");
+            AddRow("Background:", backgroundHost,
+                "The background of its battles: a picture of the module's backgrounds folder (bg_<name>.png, or its _day, _dusk and _night pictures); it need not be one the player can pick. An area's and a round's own are shown over it. Empty: the player's own background.");
+            AddRow("Boss Background:", bossBackgroundHost,
+                "The background of its boss rounds, over an area's. Empty: the area's, then the journey's.");
+            AddRow("Style:", cmbStyle,
+                "How the menu reaches its areas (adventure journeys). Area Selection: any area won so far. Next and Reset: only the next one, and a loss starts again (DM20, DMOG). Random: a random area.");
+            AddRow("Minigame:", cmbMinigame,
+                "The battle minigame of its battles. (module default): the Module tab's Battle Minigame, which training uses too.");
+            AddRow("Sequential Rounds:", chkSequential,
+                "The rounds of an area are fought in a row and the menu lists areas only; off, each round is picked in the menu.");
+
+            lblSummary = new Label { AutoSize = true, MaximumSize = new Size(480, 0), Margin = new Padding(0, 12, 0, 0) };
+            fields.Controls.Add(lblSummary, 1, row++);
+            lblLoadNote = new Label { AutoSize = true, MaximumSize = new Size(480, 0), ForeColor = Color.DarkGoldenrod, Margin = new Padding(0, 8, 0, 0) };
+            fields.Controls.Add(lblLoadNote, 1, row++);
+
+            txtId.Leave += (s, e) => CommitId();
+            txtId.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) { CommitId(); e.SuppressKeyPress = true; } };
+            txtName.TextChanged += (s, e) =>
+            {
+                if (filling || selected == null) return;
+                selected.Name = txtName.Text;
+                RefreshItem(selected);
+            };
+            cmbType.SelectedIndexChanged += (s, e) =>
+            {
+                if (filling || selected == null) return;
+                selected.Type = cmbType.SelectedItem as string ?? Journey.Adventure;
+                cmbStyle.Enabled = selected.Type == Journey.Adventure;
+                RefreshItem(selected);
+                UpdateSummary();
+            };
+            cmbUnlock.SelectedIndexChanged += (s, e) =>
+            {
+                if (!filling && selected != null) selected.Unlock = cmbUnlock.SelectedItem as string ?? "";
+            };
+            cmbStyle.SelectedIndexChanged += (s, e) =>
+            {
+                if (!filling && selected != null) selected.Style = cmbStyle.SelectedItem as string ?? Journey.DefaultStyle;
+            };
+            cmbMinigame.SelectedIndexChanged += (s, e) =>
+            {
+                if (!filling && selected != null) selected.Minigame = JourneyData.SelectedKey(cmbMinigame);
+            };
+            chkSequential.CheckedChanged += (s, e) =>
+            {
+                if (!filling && selected != null) selected.SequentialRounds = chkSequential.Checked;
+            };
+
+            rightScroll.Controls.Add(fields);
+            mainLayout.Controls.Add(rightScroll, 1, 0);
+            Controls.Add(mainLayout);
+            ResumeLayout(false);
+        }
+
+        /// <summary>The icon and song drop-downs depend on the module's files,
+        /// so they are made when a module is set.</summary>
+        private void BuildModuleCombos()
+        {
+            foreach (var host in new[] { iconHost, musicHost, bossMusicHost, backgroundHost, bossBackgroundHost })
+            {
+                foreach (Control c in host.Controls) c.Dispose();
+                host.Controls.Clear();
+            }
+            cmbIcon = JourneyData.MakeIconCombo(iconThumbs, "(BattleIcon.png)", 320);
+            cmbIcon.SelectedIndexChanged += (s, e) =>
+            {
+                if (filling || selected == null) return;
+                selected.Icon = cmbIcon.SelectedItem as string ?? "";
+                RefreshItem(selected);
+            };
+            iconHost.Controls.Add(cmbIcon);
+            cmbMusic = EvolutionSongs.MakeCombo(songs, "(none)", 320);
+            cmbMusic.SelectedIndexChanged += (s, e) =>
+            {
+                if (!filling && selected != null) selected.Music = EvolutionSongs.SelectedKey(cmbMusic) ?? "";
+            };
+            musicHost.Controls.Add(cmbMusic);
+            cmbBossMusic = EvolutionSongs.MakeCombo(songs, "(none: the journey's music)", 320);
+            cmbBossMusic.SelectedIndexChanged += (s, e) =>
+            {
+                if (!filling && selected != null) selected.BossMusic = EvolutionSongs.SelectedKey(cmbBossMusic) ?? "";
+            };
+            bossMusicHost.Controls.Add(cmbBossMusic);
+            cmbBackground = JourneyData.MakeBackgroundCombo(backgrounds, "(none: the player's own)", 320);
+            cmbBackground.SelectedIndexChanged += (s, e) =>
+            {
+                if (!filling && selected != null) selected.Background = JourneyData.SelectedKey(cmbBackground);
+            };
+            backgroundHost.Controls.Add(cmbBackground);
+            cmbBossBackground = JourneyData.MakeBackgroundCombo(backgrounds, "(none: the area's, the journey's)", 320);
+            cmbBossBackground.SelectedIndexChanged += (s, e) =>
+            {
+                if (!filling && selected != null) selected.BossBackground = JourneyData.SelectedKey(cmbBossBackground);
+            };
+            bossBackgroundHost.Controls.Add(cmbBossBackground);
+            foreach (var c in new Control[] { cmbIcon, cmbMusic, cmbBossMusic, cmbBackground, cmbBossBackground })
+                tips.SetToolTip(c, tips.GetToolTip(c.Parent));
+
+            cmbMinigame.Items.Clear();
+            string moduleGame = string.IsNullOrEmpty(module?.BattleMinigame) ? "None" : module.BattleMinigame;
+            cmbMinigame.Items.Add(new JourneyData.Choice { Key = "", Text = "(module default: " + moduleGame + ")" });
+            foreach (var game in ModuleTab.BattleMinigames)
+                cmbMinigame.Items.Add(new JourneyData.Choice { Key = game, Text = game });
+        }
+
+        #endregion
+
+        #region Public API
+
+        /// <summary>Sets the module and reads its battle.json (converting a
+        /// 1.0 one).</summary>
         public void SetModule(string modulePath, Module module)
         {
             this.modulePath = modulePath;
             this.module = module;
-            LoadEnemiesFromJson();
-            enemyEditPanel.LoadAtkSprites(modulePath, module?.PrimarySpriteFormat);
-            enemyEditPanel.PopulateAtkCombos();
-            enemyEditPanel.LoadItems(modulePath);
-            enemyEditPanel.LoadCardPacks(modulePath);
-            enemyEditPanel.LoadCurrencies(CurrencyNames());
+            foreach (var img in iconThumbs.Values) img?.Dispose();
+            iconThumbs = JourneyData.LoadIconThumbs(modulePath);
+            battleIcon?.Dispose();
+            battleIcon = JourneyData.MakeThumb(Path.Combine(modulePath ?? "", "BattleIcon.png"), 32);
+            songs = EvolutionSongs.Load(modulePath);
+            backgrounds = JourneyData.LoadBackgroundNames(modulePath);
+            BuildModuleCombos();
+
+            loaded = JourneyData.Load(modulePath, module, PetUtils.LoadPetsFromJson(modulePath));
+            journeys = loaded.File.Journeys;
+            newJourneys.Clear();
+            selected = null;
+            FillUnlockCombo();
+            PopulateList();
+            if (journeys.Count > 0)
+                SelectJourney(journeys[0]);
+            else
+                SelectJourney(null);
+            UpdateLoadNote();
         }
 
-        /// <summary>
-        /// Updates the module sprite format and refreshes the enemy list thumbnails
-        /// and the currently selected enemy's sprite panel.
-        /// </summary>
+        /// <summary>Updates the module the sprites are drawn with.</summary>
         public void RefreshSpriteFormat(Module updatedModule)
         {
-            this.module = updatedModule;
-            enemyEditPanel.LoadAtkSprites(modulePath, updatedModule?.PrimarySpriteFormat);
-            enemyEditPanel.PopulateAtkCombos();
-            PopulateEnemyPanel();
-            if (selectedEnemy != null)
-            {
-                SelectEnemy(selectedEnemy);
-                spritePanel.CurrentModule = updatedModule;
-                spritePanel.RefreshSprites();
-            }
+            module = updatedModule;
         }
 
-        /// <summary>
-        /// Saves the enemies to battle.json.
-        /// </summary>
+        /// <summary>The pets the 1.0 conversion added when the module was
+        /// opened (enemies monster.json lacked, now Unobtainable): the Pet
+        /// tab takes them.</summary>
+        public List<Pet> ConvertedPets => loaded.AddedPets;
+
+        /// <summary>The journeys as they stand, saved or not: devices, events,
+        /// items, cards, codes and unlocks point at them.</summary>
+        public List<JourneyRef> JourneyRefs() => JourneyData.Refs(journeys);
+
+        /// <summary>Writes battle.json in format 2. An unedited format-2 file
+        /// is not rewritten, and a module without one gets none until it has
+        /// a journey.</summary>
         public void Save()
         {
-            if (string.IsNullOrEmpty(modulePath) || enemies == null)
+            if (string.IsNullOrEmpty(modulePath))
                 return;
-
-            string battlePath = Path.Combine(modulePath, "battle.json");
-            var options = new JsonSerializerOptions
-            {
-                WriteIndented = true,
-                DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
-            };
-            var obj = new { enemies = enemies };
+            CommitId();
+            loaded.File.Journeys = journeys;
+            string json = JourneyData.Serialize(loaded.File);
+            if (!loaded.Converted && json == loaded.LoadedJson)
+                return;
+            if (!loaded.Exists && journeys.Count == 0)
+                return;
             try
             {
-                string json = JsonSerializer.Serialize(obj, options);
-                File.WriteAllText(battlePath, json);
+                File.WriteAllText(Path.Combine(modulePath, "battle.json"), json);
+                loaded.LoadedJson = json;
+                loaded.Converted = false;
+                loaded.Exists = true;
+                loaded.Error = null;
+                newJourneys.Clear();
+                if (selected != null)
+                    SelectJourney(selected);
+                UpdateLoadNote();
             }
             catch (Exception ex)
             {
@@ -228,1249 +467,306 @@ namespace OmnipetModuleEditor.Tabs
             }
         }
 
-        #endregion
-
-        #region Data Loading
-
-        /// <summary>
-        /// Loads enemies from battle.json.
-        /// </summary>
-        private void LoadEnemiesFromJson()
+        /// <summary>Edit menu, the Edit Journey button and a double click:
+        /// the selected journey's areas, rounds and pets.</summary>
+        public void OpenJourneyEditor()
         {
-            string battlePath = Path.Combine(this.modulePath, "battle.json");
-            enemies = new List<BattleEnemy>();
-
-            if (File.Exists(battlePath))
+            if (selected == null)
             {
-                try
-                {
-                    string json = File.ReadAllText(battlePath);
-                    using (JsonDocument doc = JsonDocument.Parse(json))
-                    {
-                        var root = doc.RootElement;
-                        if (root.TryGetProperty("enemies", out var enemiesElement))
-                            enemies = JsonSerializer.Deserialize<List<BattleEnemy>>(enemiesElement.GetRawText());
-                    }
-                }
-                catch (Exception ex)
-                {
-                    MessageBox.Show(
-                        string.Format(Properties.Resources.BattleTab_ErrorLoading ?? "Error loading battle.json: {0}", ex.Message),
-                        Properties.Resources.Error ?? "Error",
-                        MessageBoxButtons.OK,
-                        MessageBoxIcon.Error);
-                }
+                if (journeys.Count == 0) return;
+                SelectJourney(journeys[0]);
             }
-
-            if (enemies != null)
-                PopulateEnemyPanel();
-        }
-
-        #endregion
-
-        #region UI Population
-
-        /// <summary>
-        /// Populates the enemy list panel with enemy panels.
-        /// </summary>
-        private void PopulateEnemyPanel()
-        {
-            enemyListPanel.VirtualList.SetItems(enemies);
-            StartAsyncSpriteLoad();
-        }
-
-        private void PopulateEnemyPanelAndReturnPanel(BattleEnemy enemyToSelect)
-        {
-            enemyListPanel.VirtualList.SetItems(enemies);
-            StartAsyncSpriteLoad();
-            if (enemyToSelect != null)
-                SelectEnemy(enemyToSelect);
-        }
-
-        /// <summary>
-        /// Loads sprites into the virtual list asynchronously, one at a time,
-        /// so the UI stays responsive. Cancels any prior load.
-        /// </summary>
-        private void StartAsyncSpriteLoad()
-        {
-            _spriteLoadCts?.Cancel();
-            _spriteLoadCts?.Dispose();
-            _spriteLoadCts = new CancellationTokenSource();
-            var cts = _spriteLoadCts;
-
-            var snapshot  = (enemies ?? new List<BattleEnemy>()).ToList();
-            string primary   = module?.PrimarySpriteFormat   ?? "Color";
-            string secondary = module?.SecondarySpriteFormat ?? "HD";
-            string nameFmt   = module?.NameFormat            ?? SpriteUtils.DefaultNameFormat;
-            string path      = modulePath;
-            var virtualList  = enemyListPanel.VirtualList;
-
-            // Ensure the control handle exists before the background thread tries to
-            // BeginInvoke on it. Accessing .Handle forces creation on the UI thread.
-            var _ = virtualList.Handle;
-
-            Task.Run(() =>
+            var context = MakeEditContext();
+            using (var form = new EditJourneyForm(selected, context))
             {
-                foreach (var enemy in snapshot)
-                {
-                    if (cts.IsCancellationRequested) break;
-                    if (string.IsNullOrEmpty(enemy?.Name)) continue;
-
-                    Image sprite = null;
-                    try { sprite = SpriteUtils.LoadSingleSprite(enemy.Name, path, nameFmt, primary, secondary); }
-                    catch (Exception ex)
-                    { System.Diagnostics.Debug.WriteLine($"[BattleTab] Sprite '{enemy.Name}': {ex.Message}"); }
-
-                    if (cts.IsCancellationRequested) { sprite?.Dispose(); break; }
-
-                    var name = enemy.Name;
-                    var img  = sprite;
-                    try
-                    {
-                        virtualList.BeginInvoke(new Action(() =>
-                        {
-                            if (!cts.IsCancellationRequested)
-                                virtualList.SetSprite(name, img);
-                            else
-                                img?.Dispose();
-                        }));
-                    }
-                    catch (InvalidOperationException) { img?.Dispose(); continue; }
-                }
-                System.Diagnostics.Debug.WriteLine($"[BattleTab] Sprite load done (cancelled={cts.IsCancellationRequested})");
-            }, cts.Token);
-        }
-
-        #endregion
-
-        #region Selection
-
-        private void SelectEnemy(BattleEnemy enemy)
-        {
-            if (enemy == null) return;
-            selectedEnemy = enemy;
-            enemyListPanel.VirtualList.SelectItem(enemy);
-            enemyEditPanel.LoadEnemy(enemy);
-            spritePanel.CurrentPet = new Pet
-            {
-                Name      = enemy.Name,
-                Stage     = enemy.Stage,
-                Version   = enemy.Version,
-                AtkMain   = enemy.AtkMain,
-                AtkAlt    = enemy.AtkAlt,
-                Attribute = enemy.Attribute,
-                Power     = enemy.Power,
-                Hp        = enemy.Hp
-            };
-            spritePanel.CurrentModule = module;
-            spritePanel.ModulePath    = modulePath;
-            spritePanel.RefreshSprites();
-        }
-
-        #endregion
-
-        #region Utility
-
-        /// <summary>
-        /// Returns the color for the given attribute.
-        /// </summary>
-        private Color GetAttributeColor(string attr)
-        {
-            switch (attr)
-            {
-                case "Da": return Color.FromArgb(66, 165, 245);      // Data
-                case "Va": return Color.FromArgb(102, 187, 106);     // Vaccine
-                case "Vi": return Color.FromArgb(237, 83, 80);       // Virus
-                case "": return Color.FromArgb(171, 71, 188);        // Free
-                default: return Color.FromArgb(171, 71, 188);        // Free (fallback)
-            }
-        }
-
-        /// <summary>
-        /// Utility function to clone a BattleEnemy.
-        /// </summary>
-        private BattleEnemy CloneEnemy(BattleEnemy enemy)
-        {
-            return new BattleEnemy
-            {
-                Name = enemy.Name,
-                Power = enemy.Power,
-                Stage = enemy.Stage,
-                Attribute = enemy.Attribute,
-                Hp = enemy.Hp,
-                Area = enemy.Area,
-                Round = enemy.Round,
-                Version = enemy.Version,
-                Handicap = enemy.Handicap,
-                Prize = enemy.Prize,
-                Unlock = enemy.Unlock,
-                AtkMain = enemy.AtkMain,
-                AtkAlt = enemy.AtkAlt,
-                AtkAlt2 = enemy.AtkAlt2,
-                SpecialEncounter = enemy.SpecialEncounter,
-                Friend = enemy.Friend,
-                Currency = enemy.Currency,
-                CurrencyCost = enemy.CurrencyCost,
-                CurrencyReward = enemy.CurrencyReward,
-                PrizeCardPack = enemy.PrizeCardPack,
-                PrizeChance = enemy.PrizeChance,
-                AttackPattern = enemy.AttackPattern != null ? (int[])enemy.AttackPattern.Clone() : null
-            };
-        }
-
-        /// <summary>
-        /// Sorts the enemies list by version, then area, then round.
-        /// </summary>
-        private void SortEnemies()
-        {
-            if (enemies == null) return;
-            // Special encounters before normal battles. A STABLE sort: enemies
-            // sharing a version, area and round keep their order, and an
-            // adventure round fights its first one (game_module.get_enemies).
-            var sorted = enemies
-                .OrderByDescending(e => e.SpecialEncounter)
-                .ThenBy(e => e.Version)
-                .ThenBy(e => e.Area)
-                .ThenBy(e => e.Round)
-                .ToList();
-            enemies.Clear();
-            enemies.AddRange(sorted);
-        }
-
-        #endregion
-
-        #region Button Event Handlers
-
-        private void BtnFastEditor_Click(object sender, EventArgs e)
-        {
-            var fastEditor = new EnemyFastEditorForm();
-            fastEditor.SetModulePath(this.modulePath);
-            fastEditor.SetEnemies(enemies.Where(en => !en.SpecialEncounter).ToList());
-
-            fastEditor.EnemiesSaved += (normalEnemies) =>
-            {
-                var specials = enemies.Where(en => en.SpecialEncounter).ToList();
-                enemies = specials.Concat(normalEnemies).ToList();
-                SortEnemies();
-                PopulateEnemyPanel();
-                Save();
-            };
-
-            fastEditor.ShowDialog();
-        }
-
-        private void BtnSpecialEncounters_Click(object sender, EventArgs e)
-        {
-            var fastEditor = new EnemyFastEditorForm();
-            fastEditor.SetSpecialEncounterMode(true);
-            fastEditor.SetModulePath(this.modulePath);
-            fastEditor.SetEnemies(enemies.Where(en => en.SpecialEncounter).ToList());
-
-            fastEditor.EnemiesSaved += (specialEnemies) =>
-            {
-                var normals = enemies.Where(en => !en.SpecialEncounter).ToList();
-                enemies = normals.Concat(specialEnemies).ToList();
-                SortEnemies();
-                PopulateEnemyPanel();
-                Save();
-            };
-
-            fastEditor.ShowDialog();
-        }
-
-        /// <summary>Edit menu: open the enemy (fast) editor for normal battlers.</summary>
-        public void OpenEnemyEditor() => BtnFastEditor_Click(this, EventArgs.Empty);
-
-        /// <summary>Edit menu: open the special-encounters editor.</summary>
-        public void OpenSpecialEncounters() => BtnSpecialEncounters_Click(this, EventArgs.Empty);
-
-        /// <summary>Tools menu: copy each enemy's attack sprites from the matching pet.</summary>
-        public void UpdateAtkSprites() => BtnUpdateAtkSprites_Click(this, EventArgs.Empty);
-
-        private void BtnUpdateAtkSprites_Click(object sender, EventArgs e)
-        {
-            if (enemies == null || enemies.Count == 0)
-            {
-                MessageBox.Show("No enemies to update.", "Update Attack Sprites", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                return;
-            }
-
-            // Load pets from monster.json
-            List<Pet> pets;
-            try
-            {
-                pets = PetUtils.LoadPetsFromJson(modulePath);
-            }
-            catch
-            {
-                MessageBox.Show("Could not load monster.json.", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                return;
-            }
-
-            if (pets == null || pets.Count == 0)
-            {
-                MessageBox.Show("No pets found in monster.json.", "Update Attack Sprites", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                return;
-            }
-
-            // Build a lookup by name for fast matching
-            var petLookup = new Dictionary<string, Pet>(StringComparer.OrdinalIgnoreCase);
-            foreach (var p in pets)
-            {
-                if (!string.IsNullOrEmpty(p.Name) && !petLookup.ContainsKey(p.Name))
-                    petLookup[p.Name] = p;
-            }
-
-            // Progress dialog
-            var progressForm = new Form
-            {
-                Text = "Update Attack Sprites",
-                Size = new Size(400, 130),
-                FormBorderStyle = FormBorderStyle.FixedDialog,
-                StartPosition = FormStartPosition.CenterParent,
-                MinimizeBox = false,
-                MaximizeBox = false,
-                ControlBox = false
-            };
-            var lblStatus = new Label
-            {
-                Text = "Updating...",
-                Location = new Point(12, 12),
-                AutoSize = true
-            };
-            var progressBar = new ProgressBar
-            {
-                Location = new Point(12, 40),
-                Size = new Size(360, 28),
-                Minimum = 0,
-                Maximum = enemies.Count,
-                Value = 0
-            };
-            progressForm.Controls.Add(lblStatus);
-            progressForm.Controls.Add(progressBar);
-
-            int updatedCount = 0;
-
-            progressForm.Shown += (s2, e2) =>
-            {
-                Application.DoEvents();
-                for (int i = 0; i < enemies.Count; i++)
-                {
-                    var enemy = enemies[i];
-                    if (!string.IsNullOrEmpty(enemy.Name) && petLookup.TryGetValue(enemy.Name, out var matchedPet))
-                    {
-                        enemy.AtkMain = matchedPet.AtkMain;
-                        enemy.AtkAlt = matchedPet.AtkAlt;
-                        enemy.AtkAlt2 = matchedPet.AtkAlt2;
-                        updatedCount++;
-                    }
-                    progressBar.Value = i + 1;
-                    lblStatus.Text = $"Processing {i + 1} of {enemies.Count}...";
-                    Application.DoEvents();
-                }
-                progressForm.Close();
-            };
-
-            progressForm.ShowDialog(this);
-
-            if (updatedCount > 0)
-            {
-                Save();
-                if (selectedEnemy != null)
-                    enemyEditPanel.LoadEnemy(selectedEnemy);
-            }
-
-            MessageBox.Show($"Updated {updatedCount} of {enemies.Count} enemies.", "Update Attack Sprites", MessageBoxButtons.OK, MessageBoxIcon.Information);
-        }
-
-        private void SearchGo()
-        {
-            string query = enemyListPanel.TxtSearch.Text;
-            if (string.IsNullOrWhiteSpace(query)) return;
-            lastSearchText = query;
-            lastSearchIndex = -1;
-            SearchPrevNext(1);
-        }
-
-        private void SearchPrevNext(int direction)
-        {
-            string query = enemyListPanel.TxtSearch.Text;
-            if (string.IsNullOrWhiteSpace(query)) return;
-
-            int count = enemies?.Count ?? 0;
-            if (count == 0) return;
-
-            if (!string.Equals(query, lastSearchText, StringComparison.OrdinalIgnoreCase))
-            {
-                lastSearchText = query;
-                lastSearchIndex = -1;
-            }
-
-            int start = lastSearchIndex + direction;
-            for (int i = 0; i < count; i++)
-            {
-                int idx = ((start + i * direction) % count + count) % count;
-                var enemy = enemies[idx];
-                if (enemy?.Name != null &&
-                    enemy.Name.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0)
-                {
-                    lastSearchIndex = idx;
-                    SelectEnemy(enemy);
+                if (form.ShowDialog(this) != DialogResult.OK)
                     return;
-                }
+                // The form edits a copy; the journey takes its areas.
+                selected.Areas = form.Journey.Areas;
             }
+            RefreshItem(selected);
+            UpdateSummary();
         }
 
-        private void ScrollToPanel(Panel panel) { } // kept for compatibility; no longer needed
-
-        private void BtnRemove_Click(object sender, EventArgs e)
+        internal JourneyEditContext MakeEditContext()
         {
-            if (selectedEnemy == null) return;
-            var result = MessageBox.Show(
-                string.Format(Properties.Resources.BattleTab_ConfirmRemove ?? "Do you want to remove the enemy \"{0}\"?", selectedEnemy.Name),
-                Properties.Resources.Confirmation ?? "Confirmation",
-                MessageBoxButtons.YesNo,
-                MessageBoxIcon.Warning
-            );
-            if (result == DialogResult.Yes)
+            return new JourneyEditContext
             {
-                enemies.Remove(selectedEnemy);
-                selectedEnemy = null;
-                PopulateEnemyPanel();
-                Save();
-            }
-        }
-
-        private void BtnCopy_Click(object sender, EventArgs e)
-        {
-            if (selectedEnemy == null) return;
-            copiedEnemy = CloneEnemy(selectedEnemy);
-        }
-
-        private void BtnPaste_Click(object sender, EventArgs e)
-        {
-            if (copiedEnemy == null) return;
-            var newEnemy = CloneEnemy(copiedEnemy);
-            enemies.Add(newEnemy);
-            SortEnemies();
-            PopulateEnemyPanel();
-            Save();
-            SelectEnemy(newEnemy);
-        }
-
-        /// <summary>Ctrl+C — copy the selected enemy into the paste buffer.</summary>
-        public void CopySelection() => BtnCopy_Click(this, EventArgs.Empty);
-
-        /// <summary>Ctrl+V — paste a duplicate of the copied enemy.</summary>
-        public void PasteClipboard() => BtnPaste_Click(this, EventArgs.Empty);
-
-        private void BtnAdd_Click(object sender, EventArgs e)
-        {
-            // Load pets from monster.json
-            List<Pet> pets = new List<Pet>();
-            try
-            {
-                string monsterPath = Path.Combine(modulePath, "monster.json");
-                if (File.Exists(monsterPath))
-                {
-                    string json = File.ReadAllText(monsterPath);
-                    using (JsonDocument doc = JsonDocument.Parse(json))
-                    {
-                        var root = doc.RootElement;
-                        if (root.TryGetProperty("monster", out var monstersElement))
-                        {
-                            pets = JsonSerializer.Deserialize<List<Pet>>(monstersElement.GetRawText());
-                        }
-                    }
-                }
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show(
-                    string.Format(Properties.Resources.BattleTab_ErrorLoadingMonster ?? "Error loading monster.json: {0}", ex.Message),
-                    Properties.Resources.Error ?? "Error",
-                    MessageBoxButtons.OK,
-                    MessageBoxIcon.Error);
-            }
-
-            using (var dlg = new EnemyAddDialog(pets))
-            {
-                if (dlg.ShowDialog(this) == DialogResult.OK)
-                {
-                    BattleEnemy newEnemy;
-                    if (dlg.SelectedPet == null)
-                    {
-                        // Custom: create a default enemy
-                        newEnemy = new BattleEnemy
-                        {
-                            Name = Properties.Resources.BattleTab_NewEnemyName ?? "New Enemy",
-                            Stage = 0,
-                            Version = dlg.SelectedVersion,
-                            Power = 10,
-                            Hp = 1,
-                            Area = 1,
-                            Round = 1,
-                            Handicap = 0,
-                            Prize = "",
-                            Unlock = "",
-                            AtkMain = 0,
-                            AtkAlt = 0,
-                            Attribute = ""
-                        };
-                    }
-                    else
-                    {
-                        // Based on an existing pet
-                        var pet = dlg.SelectedPet;
-                        newEnemy = new BattleEnemy
-                        {
-                            Name = pet.Name,
-                            Stage = pet.Stage,
-                            Version = pet.Version,
-                            Power = pet.Power,
-                            Hp = pet.Hp,
-                            Area = 1,
-                            Round = 1,
-                            Handicap = 0,
-                            Prize = "",
-                            Unlock = "",
-                            AtkMain = pet.AtkMain,
-                            AtkAlt = pet.AtkAlt,
-                            Attribute = pet.Attribute
-                        };
-                    }
-                    if (enemies == null)
-                        enemies = new List<BattleEnemy>();
-                    enemies.Add(newEnemy);
-                    SortEnemies();
-                    PopulateEnemyPanel();
-                    Save();
-                    SelectEnemy(newEnemy);
-                }
-            }
-        }
-
-        #endregion
-
-        #region Internal Classes
-
-        // Left panel (enemy list and buttons)
-        private class EnemyListPanel : UserControl
-        {
-            public VirtualEnemyList VirtualList { get; private set; }
-            // Kept as Panel for any legacy reference; same object as VirtualList
-            public Panel PanelEnemyList => VirtualList;
-            public Button BtnAdd { get; private set; }
-            public Button BtnRemove { get; private set; }
-            public Button BtnCopy { get; private set; }
-            public Button BtnPaste { get; private set; }
-            public TextBox TxtSearch { get; private set; }
-            public Button BtnGo { get; private set; }
-            public Button BtnPrev { get; private set; }
-            public Button BtnNext { get; private set; }
-
-            public EnemyListPanel() { InitializeComponent(); }
-
-            private void InitializeComponent()
-            {
-                this.Dock = DockStyle.Fill;
-                var leftLayout = new TableLayoutPanel
-                {
-                    Dock = DockStyle.Fill,
-                    ColumnCount = 1,
-                    RowCount = 3,
-                    BackColor = SystemColors.ControlLight
-                };
-                leftLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 30F));
-                leftLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
-                leftLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 40F));
-
-                var searchPanel = new FlowLayoutPanel
-                {
-                    Dock = DockStyle.Fill,
-                    FlowDirection = FlowDirection.LeftToRight,
-                    Padding = new Padding(2, 2, 2, 0),
-                    WrapContents = false
-                };
-                TxtSearch = new TextBox { Width = 130, Margin = new Padding(0, 2, 2, 0) };
-                BtnGo   = new Button { Text = "Go", Width = 36, Height = 23, Margin = new Padding(0, 1, 2, 0) };
-                BtnPrev = new Button { Text = "<",  Width = 28, Height = 23, Margin = new Padding(0, 1, 2, 0) };
-                BtnNext = new Button { Text = ">",  Width = 28, Height = 23, Margin = new Padding(0, 1, 0, 0) };
-                searchPanel.Controls.AddRange(new Control[] { TxtSearch, BtnGo, BtnPrev, BtnNext });
-                leftLayout.Controls.Add(searchPanel, 0, 0);
-
-                VirtualList = new VirtualEnemyList { Dock = DockStyle.Fill };
-                leftLayout.Controls.Add(VirtualList, 0, 1);
-
-                var panelButtons = new FlowLayoutPanel
-                {
-                    Dock = DockStyle.Fill,
-                    FlowDirection = FlowDirection.LeftToRight,
-                    Padding = new Padding(4),
-                    AutoSize = false,
-                    WrapContents = false
-                };
-                BtnAdd    = new Button { Text = "Add",    Width = 70, Margin = new Padding(0, 0, 4, 0) };
-                BtnRemove = new Button { Text = "Remove", Width = 70, Margin = new Padding(0, 0, 4, 0) };
-                BtnCopy   = new Button { Text = "Copy",   Width = 70, Margin = new Padding(0, 0, 4, 0) };
-                BtnPaste  = new Button { Text = "Paste",  Width = 70, Margin = new Padding(0, 0, 4, 0) };
-                BtnAdd.Height = BtnRemove.Height = BtnCopy.Height = BtnPaste.Height = 36;
-                panelButtons.Controls.AddRange(new Control[] { BtnAdd, BtnRemove, BtnCopy, BtnPaste });
-                leftLayout.Controls.Add(panelButtons, 0, 2);
-
-                this.Controls.Add(leftLayout);
-            }
-        }
-
-        // Right panel (enemy editing)
-        private class EnemyEditPanel : UserControl
-        {
-            private TextBox TxtName;
-            private NumericUpDown NumPower;
-            private ComboBox CmbStage;
-            private ComboBox CmbAttribute;
-            private NumericUpDown NumHp;
-            private NumericUpDown NumArea;
-            private NumericUpDown NumRound;
-            private NumericUpDown NumVersion;
-            private NumericUpDown NumHandicap;
-            private ComboBox CmbPrize;
-            private TextBox TxtUnlock;
-            private ComboBox CmbAtkMain;
-            private ComboBox CmbAtkAlt;
-            private ComboBox CmbAtkAlt2;
-            private CheckBox ChkSpecialEncounter;
-            private CheckBox ChkFriend;
-            private ComboBox CmbCurrency;
-            private NumericUpDown NumCost;
-            private NumericUpDown NumReward;
-            private ComboBox CmbPrizePack;
-            private NumericUpDown NumPrizeChance;
-            private TextBox TxtAttackPattern;
-
-            /// <summary>A cards.json pack in the Prize Pack list; the empty
-            /// one is "no pack".</summary>
-            private class PackItem
-            {
-                public string Id;
-                public string Name;
-                public override string ToString() => Name;
-            }
-
-            /// <summary>What each enemy field does. Kept as a field so it
-            /// outlives the layout code - a ToolTip that goes out of scope
-            /// stops showing.</summary>
-            private readonly ToolTip enemyTips = new ToolTip
-            {
-                AutoPopDelay = 20000,
-                InitialDelay = 300,
-                ReshowDelay = 200,
-                ShowAlways = true
+                ModulePath = modulePath,
+                Module = module,
+                Pets = Pets() ?? new List<Pet>(),
+                Devices = JourneyData.LoadDevices(modulePath),
+                Currencies = CurrencyNames().Where(n => !string.IsNullOrEmpty(n)).Distinct().ToList(),
+                Unlocks = UnlockNames().Where(n => !string.IsNullOrEmpty(n)).Distinct().ToList(),
+                Items = ItemNames().Where(n => !string.IsNullOrEmpty(n)).Distinct().ToList(),
+                CardPacks = CollectionFile.Load(modulePath).Packs
+                    .Where(p => !string.IsNullOrWhiteSpace(p.Id)).Select(p => p.Id).Distinct().ToList(),
+                Songs = songs,
+                Backgrounds = backgrounds,
+                IconThumbs = iconThumbs
             };
-            private Dictionary<int, Image> atkSprites = new Dictionary<int, Image>();
-            private Dictionary<int, Image> atkCritSprites = new Dictionary<int, Image>();
+        }
 
-            public EnemyEditPanel()
-            {
-                InitializeComponent();
-            }
+        /// <summary>Ctrl+C: copy the selected journey.</summary>
+        public void CopySelection()
+        {
+            if (selected != null)
+                copied = selected.Clone();
+        }
 
-            private void InitializeComponent()
-            {
-                this.Dock = DockStyle.Fill;
-                var rightLayout = new TableLayoutPanel
-                {
-                    Dock = DockStyle.Fill,
-                    ColumnCount = 1,
-                    RowCount = 1,
-                    BackColor = SystemColors.Control,
-                    Padding = new Padding(8)
-                };
-
-                // 4-column layout: label | control | label | control
-                var fieldsPanel = new TableLayoutPanel
-                {
-                    Dock = DockStyle.Fill,
-                    ColumnCount = 4,
-                    Padding = new Padding(0, 8, 0, 0),
-                    AutoScroll = true
-                };
-                fieldsPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 100F));
-                fieldsPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 185F));
-                fieldsPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 115F));
-                fieldsPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 185F));
-                for (int i = 0; i < 12; i++)
-                    fieldsPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-
-                // colPair 0 → columns 0+1 (left), colPair 1 → columns 2+3 (right)
-                void AddField(string label, Control control, int colPair, int rowIdx, string tip = null)
-                {
-                    var lbl = new Label
-                    {
-                        Text = label,
-                        TextAlign = ContentAlignment.MiddleRight,
-                        AutoSize = false,
-                        Width = colPair == 0 ? 100 : 115,
-                        Anchor = AnchorStyles.Right,
-                        Margin = new Padding(0, 2, 4, 2)
-                    };
-                    if (!(control is CheckBox))
-                    {
-                        control.Width = 175;
-                        control.MaximumSize = new Size(175, 0);
-                    }
-                    control.Anchor = AnchorStyles.Left;
-                    control.Margin = new Padding(0, 2, 8, 2);
-                    fieldsPanel.Controls.Add(lbl, colPair * 2, rowIdx);
-                    fieldsPanel.Controls.Add(control, colPair * 2 + 1, rowIdx);
-                    if (!string.IsNullOrEmpty(tip))
-                    {
-                        enemyTips.SetToolTip(lbl, tip);
-                        enemyTips.SetToolTip(control, tip);
-                    }
-                }
-
-                // --- Column 1 controls ---
-                TxtName      = new TextBox();
-                CmbStage     = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList };
-                CmbStage.Items.AddRange(OmnipetModuleEditor.Models.Stages.Names);
-                CmbAttribute = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList };
-                CmbAttribute.Items.AddRange(new object[] { "Free", "Data", "Virus", "Vaccine" });
-                NumPower     = new NumericUpDown { Minimum = 1, Maximum = 999999, Value = 10 };
-                NumHandicap  = new NumericUpDown { Minimum = 0, Maximum = 999999, Value = 0 };
-                CmbAtkMain   = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList };
-                CmbAtkAlt    = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList };
-                CmbAtkAlt2   = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList };
-                CmbAtkMain.DrawMode = DrawMode.OwnerDrawFixed; CmbAtkMain.ItemHeight = 36; CmbAtkMain.DrawItem += AtkCombo_DrawItem;
-                CmbAtkAlt.DrawMode  = DrawMode.OwnerDrawFixed; CmbAtkAlt.ItemHeight  = 36; CmbAtkAlt.DrawItem  += AtkCombo_DrawItem;
-                CmbAtkAlt2.DrawMode = DrawMode.OwnerDrawFixed; CmbAtkAlt2.ItemHeight = 36; CmbAtkAlt2.DrawItem += AtkCombo_DrawItem;
-
-                // --- Column 2 controls ---
-                NumVersion   = new NumericUpDown { Minimum = 0, Maximum = 999999, Value = 1 };
-                NumArea      = new NumericUpDown { Minimum = 1, Maximum = 999999, Value = 1 };
-                NumRound     = new NumericUpDown { Minimum = 1, Maximum = 999999, Value = 1 };
-                ChkSpecialEncounter = new CheckBox { Checked = false, AutoSize = true };
-                // A special encounter keeps its round: a battle run fights an
-                // area's special rounds in turn (the iC's Coliseum, Digimon
-                // World's arenas), so only a lone encounter is round 1.
-                NumHp        = new NumericUpDown { Minimum = 0, Maximum = 999999, Value = 1 };
-                CmbPrize     = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList };
-                TxtUnlock    = new TextBox();
-                ChkFriend    = new CheckBox { Checked = false, AutoSize = true };
-                CmbCurrency  = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList };
-                CmbCurrency.Items.Add("");
-                NumCost      = new NumericUpDown { Minimum = 0, Maximum = 999999, Value = 0 };
-                NumReward    = new NumericUpDown { Minimum = 0, Maximum = 999999, Value = 0 };
-                // Only a round 1 enemy charges: its cost is the area's entry fee.
-                NumRound.ValueChanged += (s, e) => NumCost.Enabled = NumRound.Value == 1;
-                CmbPrizePack = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList };
-                CmbPrizePack.Items.Add(new PackItem { Id = "", Name = "" });
-                NumPrizeChance = new NumericUpDown { Minimum = 0, Maximum = 100, Value = 100 };
-                TxtAttackPattern = new TextBox();
-
-                // --- Left column: Name, Stage, Attribute, Power, Handicap, Main Attack, Alt Attack, Crit Attack ---
-                AddField("Name:",        TxtName,      0, 0,
-                    "The enemy\u2019s name. It has to match a Digimon name exactly - the sprite is looked up by it, and a Friend encounter is matched to its pet record by name too.");
-                AddField("Stage:",       CmbStage,     0, 1,
-                    "The enemy\u2019s stage. Beating it credits the pet\u2019s Stage-N counter for THIS stage, which the Stage-5..8 evolution criteria read.");
-                AddField("Attribute:",   CmbAttribute, 0, 2,
-                    "Battle attribute: Vaccine beats Virus beats Data beats Vaccine, Free neither gains nor suffers. The module’s Battle Attribute Advantage is added to the hit rate, or to Power with \"as Power\".");
-                AddField("Power:",       NumPower,     0, 3,
-                    "The enemy\u2019s battle power, weighed against the pet\u2019s to decide the hit rate.");
-                AddField("Handicap:",    NumHandicap,  0, 4,
-                    "Percentage points subtracted from the hit rate of whoever attacks this enemy, on top of the power comparison (the devices\u2019 Quest Mode handicap; only adventure battles read it). A POSITIVE handicap makes the enemy harder to hit, so this is the knob for making a boss harder without touching its Power.");
-                AddField("Main Attack:", CmbAtkMain,   0, 5,
-                    "Regular attack sprite. Stored one HIGHER than the device/firmware id, because 0 is reserved for \"no attack sprite\".");
-                AddField("Alt Attack:",  CmbAtkAlt,    0, 6,
-                    "Alternate (big) attack sprite, from the second sprite bank. Same +1 offset as Main Attack.");
-                AddField("Crit Attack:", CmbAtkAlt2,   0, 7,
-                    "Sprite used for the critical attack, on modules that enable one. Same +1 offset.");
-
-                // --- Right column: Version, Area, Round, Sp. Encounter, Prize, Unlock, HP ---
-                AddField("Version:",       NumVersion,          1, 0,
-                    "Which version roster this enemy belongs to. Enemies are resolved per ROUND, not per version: the game collects every version present on the round and, if the pet\u2019s own version is not among them, picks one at random. So a version does not need a record on every round - but giving one to each round of its own region is what stops a pet drawing the other region\u2019s enemy.");
-                AddField("Area:",          NumArea,             1, 1,
-                    "Adventure area this enemy appears in. Clearing an area is what an \"adventure\" unlock and an evolution\u2019s Area requirement key off.");
-                AddField("Round:",         NumRound,            1, 2,
-                    "Position within the area. Rounds are fought in order, and the round is what the game resolves an enemy on.");
-                AddField("Sp. Encounter:", ChkSpecialEncounter, 1, 3,
-                    "Marks this as a special encounter rather than part of the ordinary round sequence. A special encounter whose name matches a pet with Availability \"Friend\" registers that Friend when beaten. Its Round orders the fights of a battle run event (every special round of the area in turn); a lone encounter is round 1.");
-                AddField("Prize:",         CmbPrize,            1, 4,
-                    "Item awarded for beating this enemy. Leave it empty for no prize - the game hides the prize line entirely rather than showing \"None\".");
-                AddField("Unlock:",        TxtUnlock,           1, 5,
-                    "Name of an unlock this enemy drops when defeated. It must match an unlock declared on the Unlocks tab.");
-                AddField("HP:",            NumHp,               1, 6,
-                    "Hit points - how much damage this enemy absorbs before losing.");
-                AddField("Friend:",        ChkFriend,           1, 7,
-                    "Marks the enemy as a Friend encounter. The Friend itself is declared on the pet side, with Availability \"Friend\"; beating this registers it, and DigiXros requirements read that register.");
-
-                // --- Currency: what the area charges and what the enemy pays ---
-                AddField("Currency:",      CmbCurrency,         0, 8,
-                    "The currency (Shop/Currencies tab) this enemy charges and pays in. Empty: it neither charges nor pays.");
-                AddField("Reward:",        NumReward,           0, 9,
-                    "Currency the pet gains for beating this enemy. A lost battle pays nothing.");
-                AddField("Entry Cost:",    NumCost,             1, 8,
-                    "Currency it costs to enter this enemy\u2019s area, set on its round 1 enemy only (the Digivice iC\u2019s Coliseums charge 0, 100, 500 and 1000 P). Disabled on later rounds.");
-
-                // --- Prize card pack and the prize's drop chance ---
-                AddField("Prize Pack:",    CmbPrizePack,        1, 9,
-                    "A card pack (Collection tab) won for beating this enemy, opened into the collection. A win draws ONE prize at random from those the round\u2019s enemies carry - items and packs alike - and then rolls its chance.");
-                AddField("Prize Chance:",  NumPrizeChance,      0, 10,
-                    "Percent chance this enemy\u2019s prize - item or card pack - drops once it is the one drawn. 100 always drops.");
-                AddField("Attack Pattern:", TxtAttackPattern,   1, 10,
-                    "The attacks this enemy throws in the adventure, one per round, comma-separated, on the module\u2019s battle scale - on the Colour lines 1 is a normal shot and 2 a super one (\"1,2,2,2,2,1\"). The Pendulum Color quests name one per round. Empty: the pattern its stage gives, as before.");
-
-                // Save/Cancel buttons span all 4 columns
-                var buttonPanel = new FlowLayoutPanel
-                {
-                    Dock = DockStyle.Top,
-                    FlowDirection = FlowDirection.LeftToRight,
-                    AutoSize = true
-                };
-                var btnSave   = new Button { Text = "Save",   Width = 80, Margin = new Padding(8, 8, 8, 8) };
-                var btnCancel = new Button { Text = "Cancel", Width = 80, Margin = new Padding(8, 8, 8, 8) };
-                buttonPanel.Controls.Add(btnSave);
-                buttonPanel.Controls.Add(btnCancel);
-                fieldsPanel.Controls.Add(buttonPanel, 0, 11);
-                fieldsPanel.SetColumnSpan(buttonPanel, 4);
-
-                btnSave.Click += (s, e) =>
-                {
-                    var battleTab = GetBattleTab();
-                    if (battleTab != null)
-                    {
-                        battleTab.enemyEditPanel.SaveToEnemy(battleTab.selectedEnemy);
-                        battleTab.Save();
-                        var saved = battleTab.selectedEnemy;
-                        battleTab.SortEnemies();
-                        battleTab.PopulateEnemyPanel();
-                        battleTab.SelectEnemy(saved);
-                    }
-                };
-                btnCancel.Click += (s, e) =>
-                {
-                    if (Parent is TableLayoutPanel parentLayout && parentLayout.Parent is BattleTab battleTab)
-                        battleTab.enemyEditPanel.LoadEnemy(battleTab.selectedEnemy);
-                };
-
-                rightLayout.Controls.Add(fieldsPanel, 0, 0);
-                this.Controls.Add(rightLayout);
-            }
-
-            private BattleTab GetBattleTab()
-            {
-                Control c = this;
-                while (c != null && !(c is BattleTab))
-                    c = c.Parent;
-                return c as BattleTab;
-            }
-
-            private int FindAtkComboIndex(ComboBox cmb, int number)
-            {
-                for (int i = 0; i < cmb.Items.Count; i++)
-                {
-                    if (cmb.Items[i] is AtkComboItem item && item.Number == number)
-                        return i;
-                }
-                // An id with no sprite is listed rather than saved back as 0.
-                if (number != 0)
-                    return cmb.Items.Add(new AtkComboItem(number, null));
-                return 0;
-            }
-
-            public void LoadEnemy(BattleEnemy enemy)
-            {
-                if (enemy == null) return;
-
-                TxtName.Text = enemy.Name ?? "";
-                NumPower.Value = Math.Max(NumPower.Minimum, Math.Min(enemy.Power, NumPower.Maximum));
-                CmbStage.SelectedIndex = enemy.Stage;
-                CmbAttribute.SelectedIndex = (int)PetUtils.JsonToAttributeEnum(enemy.Attribute ?? "");
-                NumHp.Value = Math.Max(NumHp.Minimum, Math.Min(enemy.Hp, NumHp.Maximum));
-                NumArea.Value = Math.Max(NumArea.Minimum, Math.Min(enemy.Area, NumArea.Maximum));
-                NumRound.Value = Math.Max(NumRound.Minimum, Math.Min(enemy.Round, NumRound.Maximum));
-                NumVersion.Value = Math.Max(NumVersion.Minimum, Math.Min(enemy.Version, NumVersion.Maximum));
-                NumHandicap.Value = Math.Max(NumHandicap.Minimum, Math.Min(enemy.Handicap, NumHandicap.Maximum));
-                // A prize item.json no longer has is kept rather than replaced
-                // by the previous enemy's.
-                if (!string.IsNullOrEmpty(enemy.Prize) && !CmbPrize.Items.Contains(enemy.Prize))
-                    CmbPrize.Items.Add(enemy.Prize);
-                CmbPrize.SelectedItem = enemy.Prize ?? "";
-                TxtUnlock.Text = enemy.Unlock ?? "";
-                CmbAtkMain.SelectedIndex = FindAtkComboIndex(CmbAtkMain, enemy.AtkMain);
-                CmbAtkAlt.SelectedIndex = FindAtkComboIndex(CmbAtkAlt, enemy.AtkAlt);
-                CmbAtkAlt2.SelectedIndex = FindAtkComboIndex(CmbAtkAlt2, enemy.AtkAlt2);
-                ChkSpecialEncounter.Checked = enemy.SpecialEncounter;
-                ChkFriend.Checked = enemy.Friend;
-                SelectCurrency(enemy.Currency ?? "");
-                NumCost.Value = Math.Max(NumCost.Minimum, Math.Min(enemy.CurrencyCost, NumCost.Maximum));
-                NumReward.Value = Math.Max(NumReward.Minimum, Math.Min(enemy.CurrencyReward, NumReward.Maximum));
-                NumCost.Enabled = NumRound.Value == 1;
-                SelectPack(enemy.PrizeCardPack ?? "");
-                NumPrizeChance.Value = Math.Max(NumPrizeChance.Minimum, Math.Min(enemy.PrizeChance ?? 100, NumPrizeChance.Maximum));
-                TxtAttackPattern.Text = enemy.AttackPattern != null ? string.Join(",", enemy.AttackPattern) : "";
-            }
-
-            /// <summary>Selects the pack *id*, keeping one cards.json no
-            /// longer has so that saving does not silently drop it.</summary>
-            private void SelectPack(string id)
-            {
-                var item = CmbPrizePack.Items.OfType<PackItem>().FirstOrDefault(p => p.Id == id);
-                if (item == null)
-                {
-                    item = new PackItem { Id = id, Name = $"(missing pack: {id})" };
-                    CmbPrizePack.Items.Add(item);
-                }
-                CmbPrizePack.SelectedItem = item;
-            }
-
-            /// <summary>Fills the Prize Pack list from the module's cards.json.</summary>
-            public void LoadCardPacks(string modulePath)
-            {
-                CmbPrizePack.Items.Clear();
-                CmbPrizePack.Items.Add(new PackItem { Id = "", Name = "" });
-                foreach (var pack in CollectionFile.Load(modulePath).Packs)
-                    if (!string.IsNullOrWhiteSpace(pack.Id))
-                        CmbPrizePack.Items.Add(new PackItem { Id = pack.Id, Name = pack.Name ?? pack.Id });
-                CmbPrizePack.SelectedIndex = 0;
-            }
-
-            /// <summary>Selects *name*, keeping one no currency declares any
-            /// more so that saving does not silently drop it.</summary>
-            private void SelectCurrency(string name)
-            {
-                if (!CmbCurrency.Items.Contains(name))
-                    CmbCurrency.Items.Add(name);
-                CmbCurrency.SelectedItem = name;
-            }
-
-            /// <summary>Refills the currency list, keeping what is selected.</summary>
-            public void LoadCurrencies(IEnumerable<string> names)
-            {
-                string selected = CmbCurrency.SelectedItem as string ?? "";
-                CmbCurrency.Items.Clear();
-                CmbCurrency.Items.Add("");
-                foreach (var name in names ?? Enumerable.Empty<string>())
-                    if (!string.IsNullOrWhiteSpace(name) && !CmbCurrency.Items.Contains(name))
-                        CmbCurrency.Items.Add(name);
-                SelectCurrency(selected);
-            }
-
-            public void SaveToEnemy(BattleEnemy enemy)
-            {
-                if (enemy == null) return;
-                enemy.Name = TxtName.Text;
-                enemy.Power = (int)NumPower.Value;
-                enemy.Stage = CmbStage.SelectedIndex;
-                // Written only when changed: Free shows for an empty, absent or
-                // unknown attribute, and those stay as they are.
-                var attribute = CmbAttribute.SelectedIndex >= 0
-                    ? (AttributeEnum)CmbAttribute.SelectedIndex : AttributeEnum.FREE;
-                if (attribute != PetUtils.JsonToAttributeEnum(enemy.Attribute ?? ""))
-                    enemy.Attribute = PetUtils.AttributeEnumToJson(attribute);
-                enemy.Hp = (int)NumHp.Value;
-                enemy.Area = (int)NumArea.Value;
-                enemy.Round = (int)NumRound.Value;
-                enemy.Version = (int)NumVersion.Value;
-                enemy.Handicap = (int)NumHandicap.Value;
-                // An empty prize or unlock the record does not have stays out.
-                string prize = CmbPrize.SelectedItem?.ToString() ?? "";
-                enemy.Prize = prize == "" && enemy.Prize == null ? null : prize;
-                string unlock = TxtUnlock.Text;
-                enemy.Unlock = unlock == "" && enemy.Unlock == null ? null : unlock;
-                enemy.AtkMain = (CmbAtkMain.SelectedItem as AtkComboItem)?.Number ?? 0;
-                enemy.AtkAlt = (CmbAtkAlt.SelectedItem as AtkComboItem)?.Number ?? 0;
-                enemy.AtkAlt2 = (CmbAtkAlt2.SelectedItem as AtkComboItem)?.Number ?? 0;
-                enemy.SpecialEncounter = ChkSpecialEncounter.Checked;
-                enemy.Friend = ChkFriend.Checked;
-                string currency = CmbCurrency.SelectedItem as string ?? "";
-                enemy.Currency = currency == "" ? null : currency;
-                enemy.CurrencyReward = (int)NumReward.Value;
-                enemy.CurrencyCost = enemy.Round == 1 ? (int)NumCost.Value : 0;
-                string pack = (CmbPrizePack.SelectedItem as PackItem)?.Id ?? "";
-                enemy.PrizeCardPack = pack == "" ? null : pack;
-                // 100% is the default and stays out of battle.json (unless the
-                // record already names it).
-                enemy.PrizeChance = NumPrizeChance.Value == 100
-                    ? (enemy.PrizeChance == 100 ? (int?)100 : null)
-                    : (int)NumPrizeChance.Value;
-                var shots = new List<int>();
-                foreach (var part in TxtAttackPattern.Text.Split(new[] { ',', ' ' }, StringSplitOptions.RemoveEmptyEntries))
-                    if (int.TryParse(part.Trim(), out int shot) && shot > 0)
-                        shots.Add(shot);
-                enemy.AttackPattern = shots.Count > 0 ? shots.ToArray() : null;
-            }
-
-            public void LoadAtkSprites(string modulePath, string primaryFormat = null)
-            {
-                this.atkSprites = PetUtils.LoadAtkSprites(modulePath, primaryFormat);
-                this.atkCritSprites = PetUtils.LoadAtkCritSprites(modulePath, primaryFormat);
-            }
-
-            public void PopulateAtkCombos()
-            {
-                CmbAtkMain.Items.Clear();
-                CmbAtkAlt.Items.Clear();
-                CmbAtkAlt2.Items.Clear();
-                CmbAtkMain.Items.Add(new AtkComboItem(0, null));
-                CmbAtkAlt.Items.Add(new AtkComboItem(0, null));
-                CmbAtkAlt2.Items.Add(new AtkComboItem(0, null));
-                
-                foreach (var kvp in atkSprites.OrderBy(x => x.Key))
-                {
-                    var item = new AtkComboItem(kvp.Key, kvp.Value);
-                    CmbAtkMain.Items.Add(item);
-                    CmbAtkAlt.Items.Add(item);
-                }
-
-                foreach (var kvp in atkCritSprites.OrderBy(x => x.Key))
-                {
-                    CmbAtkAlt2.Items.Add(new AtkComboItem(kvp.Key, kvp.Value));
-                }
-            }
-
-            public void LoadItems(string modulePath)
-            {
-                CmbPrize.Items.Clear();
-                CmbPrize.Items.Add(""); // Adiciona op��o vazia primeiro
-                string itemPath = Path.Combine(modulePath, "item.json");
-                if (File.Exists(itemPath))
-                {
-                    try
-                    {
-                        string json = File.ReadAllText(itemPath);
-                        using (JsonDocument doc = JsonDocument.Parse(json))
-                        {
-                            var root = doc.RootElement;
-                            if (root.TryGetProperty("item", out var itemsElement))
-                            {
-                                var items = JsonSerializer.Deserialize<List<Item>>(itemsElement.GetRawText());
-                                if (items != null)
-                                {
-                                    foreach (var item in items)
-                                        CmbPrize.Items.Add(item.Name);
-                                }
-                            }
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        MessageBox.Show("Error loading item.json: " + ex.Message);
-                    }
-                }
-            }
-
-            private void AtkCombo_DrawItem(object sender, DrawItemEventArgs e)
-            {
-                if (e.Index < 0) return;
-                var combo = sender as ComboBox;
-                var item  = combo.Items[e.Index] as AtkComboItem;
-                e.DrawBackground();
-                int x = e.Bounds.Left + 2;
-                if (item?.Sprite != null)
-                {
-                    e.Graphics.DrawImage(item.Sprite, x, e.Bounds.Top + 2, 32, 32);
-                    x += 36;
-                }
-                using (var brush = new SolidBrush(e.ForeColor))
-                    e.Graphics.DrawString(item?.ToString() ?? "", e.Font, brush, x, e.Bounds.Top + 8);
-                e.DrawFocusRectangle();
-            }
-
-            // Classe auxiliar para mostrar número + sprite
-            private class AtkComboItem
-            {
-                public int Number { get; }
-                public Image Sprite { get; }
-                public AtkComboItem(int number, Image sprite)
-                {
-                    Number = number;
-                    Sprite = sprite;
-                }
-                public override string ToString() => Number == 0 ? "None" : Number.ToString();
-            }
+        /// <summary>Ctrl+V: a new journey like the copied one, with its own id.</summary>
+        public void PasteClipboard()
+        {
+            if (copied == null) return;
+            var journey = copied.Clone();
+            journey.Id = UniqueId(journey.Id + "_copy");
+            journey.Name = journey.Name + " (copy)";
+            journeys.Add(journey);
+            newJourneys.Add(journey);
+            PopulateList();
+            SelectJourney(journey);
         }
 
         #endregion
-    }
 
-    // ---------------------------------------------------------------------------
-    // Owner-drawn virtual list — renders only visible rows so there is no per-item
-    // WinForms control and no 32 K GDI coordinate ceiling.
-    // ---------------------------------------------------------------------------
-    internal class VirtualEnemyList : Panel
-    {
-        private const int ItemHeight = 56;
+        #region List
 
-        private List<BattleEnemy> _items = new List<BattleEnemy>();
-        private readonly Dictionary<string, Image> _spriteCache =
-            new Dictionary<string, Image>(StringComparer.OrdinalIgnoreCase);
-        private int _selectedIndex = -1;
-        private Font _nameFont;
-        private Font _infoFont;
-
-        public event EventHandler<BattleEnemy> ItemSelected;
-
-        public BattleEnemy SelectedItem =>
-            (_selectedIndex >= 0 && _selectedIndex < _items.Count) ? _items[_selectedIndex] : null;
-
-        public int ItemCount => _items.Count;
-
-        public VirtualEnemyList()
+        private void PopulateList()
         {
-            SetStyle(
-                ControlStyles.OptimizedDoubleBuffer |
-                ControlStyles.AllPaintingInWmPaint  |
-                ControlStyles.UserPaint, true);
-            AutoScroll = true;
-            BackColor  = Color.White;
-            RebuildFonts();
+            lstJourneys.BeginUpdate();
+            lstJourneys.Items.Clear();
+            journeyImages.Images.Clear();
+            if (battleIcon != null)
+                journeyImages.Images.Add("battleicon", battleIcon);
+            foreach (var kv in iconThumbs)
+                if (kv.Value != null)
+                    journeyImages.Images.Add("icon:" + kv.Key, kv.Value);
+            foreach (var journey in journeys)
+                lstJourneys.Items.Add(MakeItem(journey));
+            lstJourneys.EndUpdate();
         }
 
-        private void RebuildFonts()
+        private ListViewItem MakeItem(Journey journey)
         {
-            _nameFont?.Dispose();
-            _infoFont?.Dispose();
-            _nameFont = new Font(Font.FontFamily, 11, FontStyle.Bold);
-            _infoFont = new Font(Font.FontFamily,  8, FontStyle.Regular);
+            var item = new ListViewItem(new[] { "", "", "", "", "" }) { Tag = journey };
+            FillItem(item, journey);
+            return item;
         }
 
-        protected override void OnFontChanged(EventArgs e)
+        private void FillItem(ListViewItem item, Journey journey)
         {
-            base.OnFontChanged(e);
-            RebuildFonts();
+            item.SubItems[0].Text = string.IsNullOrEmpty(journey.Name) ? "(unnamed)" : journey.Name;
+            item.SubItems[1].Text = journey.Id;
+            item.SubItems[2].Text = journey.Type;
+            item.SubItems[3].Text = journey.Areas.Count.ToString();
+            item.SubItems[4].Text = journey.RoundCount.ToString();
+            item.ImageKey = !string.IsNullOrEmpty(journey.Icon) && iconThumbs.ContainsKey(journey.Icon)
+                ? "icon:" + journey.Icon : "battleicon";
         }
 
-        // --- Public API ---
-
-        public void SetItems(List<BattleEnemy> items)
+        private void RefreshItem(Journey journey)
         {
-            _items         = items ?? new List<BattleEnemy>();
-            _selectedIndex = -1;
-            AutoScrollMinSize = new Size(0, _items.Count * ItemHeight);
-            Invalidate();
+            foreach (ListViewItem item in lstJourneys.Items)
+                if (ReferenceEquals(item.Tag, journey))
+                    FillItem(item, journey);
         }
 
-        public void SetSprite(string name, Image sprite)
+        private void SelectJourney(Journey journey)
         {
-            if (string.IsNullOrEmpty(name)) return;
-            if (_spriteCache.TryGetValue(name, out var old) && old != sprite)
-                old?.Dispose();
-            _spriteCache[name] = sprite;
-            Invalidate();
-        }
-
-        public void SelectItem(BattleEnemy enemy)
-        {
-            int idx = _items.IndexOf(enemy);
-            if (idx < 0) return;
-            _selectedIndex = idx;
-            EnsureVisible(idx);
-            Invalidate();
-        }
-
-        public BattleEnemy GetItem(int index) =>
-            (index >= 0 && index < _items.Count) ? _items[index] : null;
-
-        // --- Painting ---
-
-        protected override void OnPaint(PaintEventArgs e)
-        {
-            if (_items.Count == 0) return;
-            int scrollY     = -AutoScrollPosition.Y;
-            int first       = Math.Max(0, scrollY / ItemHeight);
-            int last        = Math.Min(_items.Count - 1,
-                                       (scrollY + ClientSize.Height + ItemHeight - 1) / ItemHeight);
-            var g = e.Graphics;
-            for (int i = first; i <= last; i++)
-                DrawRow(g, i, scrollY);
-        }
-
-        private void DrawRow(Graphics g, int index, int scrollY)
-        {
-            var enemy    = _items[index];
-            int y        = index * ItemHeight - scrollY;
-            bool sel     = index == _selectedIndex;
-            bool special = enemy.SpecialEncounter;
-            int w        = ClientSize.Width;
-
-            Color bgNormal = special ? Color.FromArgb(255, 243, 205) : Color.White;
-            Color bgSel    = special ? Color.FromArgb(255, 214, 102) : Color.LightBlue;
-            using (var bg = new SolidBrush(sel ? bgSel : bgNormal))
-                g.FillRectangle(bg, 0, y, w, ItemHeight);
-
-            using (var ab = new SolidBrush(AttrColor(enemy.Attribute ?? "")))
-                g.FillRectangle(ab, 4, y + 4, 48, 48);
-            g.DrawRectangle(Pens.Gray, 4, y + 4, 48, 48);
-
-            if (!string.IsNullOrEmpty(enemy.Name) &&
-                _spriteCache.TryGetValue(enemy.Name, out var sprite) && sprite != null)
-                g.DrawImage(sprite, new Rectangle(4, y + 4, 48, 48));
-
-            string infoText = special
-                ? string.Format("Ver. {0} | Stage {1} | Area {2} | Special Encounter",
-                    enemy.Version, enemy.Stage, enemy.Area)
-                : string.Format("Ver. {0} | Stage {1} | Area {2} | Round {3}",
-                    enemy.Version, enemy.Stage, enemy.Area, enemy.Round);
-
-            using (var tb = new SolidBrush(Color.DeepSkyBlue))
+            if (!ReferenceEquals(journey, selected))
+                CommitId();
+            selected = journey;
+            foreach (ListViewItem item in lstJourneys.Items)
             {
-                g.DrawString(enemy.Name ?? "", _nameFont, tb, 60, y + 4);
-                g.DrawString(infoText, _infoFont, tb, 60, y + 30);
+                bool match = ReferenceEquals(item.Tag, journey);
+                if (item.Selected != match) item.Selected = match;
+                if (match) item.EnsureVisible();
             }
 
-            g.DrawLine(Pens.LightGray, 0, y + ItemHeight - 1, w, y + ItemHeight - 1);
-        }
-
-        private static Color AttrColor(string attr)
-        {
-            switch (attr)
+            filling = true;
+            bool has = journey != null;
+            foreach (Control c in new Control[] { txtId, txtName, cmbType, cmbIcon, cmbUnlock, cmbMusic, cmbBossMusic, cmbBackground, cmbBossBackground, cmbStyle, cmbMinigame, chkSequential, btnRemove, btnUp, btnDown, btnEdit })
+                if (c != null) c.Enabled = has;
+            if (has)
             {
-                case "Da": return Color.FromArgb(66,  165, 245);
-                case "Va": return Color.FromArgb(102, 187, 106);
-                case "Vi": return Color.FromArgb(237,  83,  80);
-                default:   return Color.FromArgb(171,  71, 188);
+                txtId.Text = journey.Id;
+                txtId.ReadOnly = !newJourneys.Contains(journey);
+                txtId.BackColor = txtId.ReadOnly ? SystemColors.Control : SystemColors.Window;
+                lblIdNote.Text = txtId.ReadOnly
+                    ? "Saved journeys keep their id: other files point at it."
+                    : "New journey: its id can change until the module is saved.";
+                lblIdNote.ForeColor = SystemColors.GrayText;
+                txtName.Text = journey.Name;
+                JourneyData.SelectText(cmbType, journey.Type);
+                JourneyData.SelectText(cmbIcon, journey.Icon);
+                FillUnlockCombo();
+                EvolutionSongs.Select(cmbMusic, journey.Music);
+                EvolutionSongs.Select(cmbBossMusic, journey.BossMusic);
+                JourneyData.SelectBackground(cmbBackground, journey.Background);
+                JourneyData.SelectBackground(cmbBossBackground, journey.BossBackground);
+                JourneyData.SelectText(cmbStyle, journey.Style);
+                cmbStyle.Enabled = journey.Type == Journey.Adventure;
+                JourneyData.SelectKey(cmbMinigame, journey.Minigame, key => key + " (unknown minigame)");
+                chkSequential.Checked = journey.SequentialRounds;
             }
-        }
-
-        // --- Interaction ---
-
-        protected override void OnMouseDown(MouseEventArgs e)
-        {
-            base.OnMouseDown(e);
-            if (e.Button != MouseButtons.Left) return;
-            int idx = (e.Y + (-AutoScrollPosition.Y)) / ItemHeight;
-            if (idx >= 0 && idx < _items.Count)
+            else
             {
-                _selectedIndex = idx;
-                Invalidate();
-                ItemSelected?.Invoke(this, _items[idx]);
-                Focus();
+                txtId.Text = "";
+                txtName.Text = "";
+                lblIdNote.Text = journeys.Count == 0 ? "No journeys yet: Add creates one." : "";
             }
+            filling = false;
+            UpdateSummary();
         }
 
-        private void EnsureVisible(int idx)
+        private void FillUnlockCombo()
         {
-            int top     = idx * ItemHeight;
-            int scrollY = -AutoScrollPosition.Y;
-            if (top < scrollY)
-                AutoScrollPosition = new Point(0, top);
-            else if (top + ItemHeight > scrollY + ClientSize.Height)
-                AutoScrollPosition = new Point(0, top + ItemHeight - ClientSize.Height);
+            bool wasFilling = filling;
+            filling = true;
+            string current = selected?.Unlock ?? "";
+            cmbUnlock.Items.Clear();
+            cmbUnlock.Items.Add("");
+            foreach (var name in UnlockNames().Where(n => !string.IsNullOrEmpty(n)).Distinct())
+                cmbUnlock.Items.Add(name);
+            JourneyData.SelectText(cmbUnlock, current);
+            filling = wasFilling;
         }
 
-        protected override void OnScroll(ScrollEventArgs se)    { base.OnScroll(se);    Invalidate(); }
-        protected override void OnMouseWheel(MouseEventArgs e)  { base.OnMouseWheel(e); Invalidate(); }
-        protected override void OnResize(EventArgs e)           { base.OnResize(e);     Invalidate(); }
+        private void UpdateSummary()
+        {
+            if (selected == null)
+            {
+                lblSummary.Text = "";
+                return;
+            }
+            var rounds = selected.Areas.SelectMany(a => a.Rounds).ToList();
+            int pets = rounds.Sum(r => r.Pets.Count);
+            var pairs = new List<string>
+            {
+                selected.Areas.Count + " area(s)",
+                rounds.Count + " round(s)",
+                pets + " pet(s)",
+                rounds.Count(r => r.Boss) + " boss round(s)"
+            };
+            int feeding = rounds.Count(r => r.Feeding);
+            if (feeding > 0) pairs.Add(feeding + " feeding stop(s)");
+            int prizes = rounds.Sum(r => r.Prizes.Count);
+            if (prizes > 0) pairs.Add(prizes + " prize(s)");
+            lblSummary.Text = string.Join(", ", pairs) + ". Edit Journey opens its areas, rounds and pets.";
+        }
+
+        private void UpdateLoadNote()
+        {
+            if (loaded.Error != null)
+                lblLoadNote.Text = "battle.json could not be read (" + loaded.Error + "). It is left as it is unless a journey is added.";
+            else if (loaded.Converted)
+            {
+                lblLoadNote.Text = "This module's battle.json is in the 1.0 format (enemy rows). It was converted to journeys - an adventure journey and a special one, as the game converts it - and saving writes the new format. module.json's old Adventure Style, Sequential Rounds, Global Hit Points and Enable Feeding were read for it.";
+                if (loaded.AddedPets.Count > 0)
+                    lblLoadNote.Text += "\n\n" + loaded.AddedPets.Count + " enemies monster.json lacked were added to the Pet tab as Unobtainable pets, with the stats most of their rows had: "
+                        + string.Join(", ", loaded.AddedPets.Select(p => p.Name + " v" + p.Version)) + ".";
+            }
+            else
+                lblLoadNote.Text = "";
+        }
+
+        #endregion
+
+        #region Editing
+
+        private string UniqueId(string stem)
+        {
+            stem = new string((stem ?? "").ToLowerInvariant().Select(c => char.IsLetterOrDigit(c) && c < 128 ? c : '_').ToArray());
+            if (string.IsNullOrEmpty(stem)) stem = "journey";
+            string id = stem;
+            for (int n = 2; journeys.Any(j => j.Id == id); n++)
+                id = stem + "_" + n;
+            return id;
+        }
+
+        private void AddJourney()
+        {
+            CommitId();
+            bool hasAdventure = journeys.Any(j => j.Type == Journey.Adventure);
+            var journey = new Journey
+            {
+                Id = UniqueId(hasAdventure ? "journey" : JourneyData.LegacyAdventureId),
+                Name = hasAdventure ? "New Journey" : "Adventure",
+                Type = Journey.Adventure
+            };
+            journeys.Add(journey);
+            newJourneys.Add(journey);
+            PopulateList();
+            SelectJourney(journey);
+            txtId.Focus();
+            txtId.SelectAll();
+        }
+
+        private void RemoveJourney()
+        {
+            if (selected == null) return;
+            var answer = MessageBox.Show(
+                $"Remove the journey \"{selected.Name}\" ({selected.Id}) with its {selected.Areas.Count} area(s)?\n\n" +
+                "Devices, events, items, cards, codes and unlocks that name its id keep it; the module report lists them.",
+                Properties.Resources.Confirmation ?? "Confirmation",
+                MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+            if (answer != DialogResult.Yes) return;
+            int index = journeys.IndexOf(selected);
+            journeys.Remove(selected);
+            newJourneys.Remove(selected);
+            selected = null;
+            PopulateList();
+            SelectJourney(journeys.Count == 0 ? null : journeys[Math.Min(index, journeys.Count - 1)]);
+        }
+
+        private void MoveJourney(int direction)
+        {
+            if (selected == null) return;
+            int index = journeys.IndexOf(selected);
+            int target = index + direction;
+            if (index < 0 || target < 0 || target >= journeys.Count) return;
+            journeys.RemoveAt(index);
+            journeys.Insert(target, selected);
+            var journey = selected;
+            PopulateList();
+            SelectJourney(journey);
+        }
+
+        /// <summary>Takes the Id box's text when the journey is new and the id
+        /// is valid and unused; otherwise puts the id back.</summary>
+        private void CommitId()
+        {
+            if (filling || selected == null || txtId.ReadOnly) return;
+            string id = txtId.Text.Trim();
+            if (id == selected.Id) return;
+            string problem = !JourneyData.IsValidId(id) ? "An id is lower case letters, digits and _ only."
+                : journeys.Any(j => !ReferenceEquals(j, selected) && j.Id == id) ? "Another journey has the id \"" + id + "\"."
+                : null;
+            if (problem != null)
+            {
+                lblIdNote.Text = problem + " The id stays \"" + selected.Id + "\".";
+                lblIdNote.ForeColor = Color.Firebrick;
+                filling = true;
+                txtId.Text = selected.Id;
+                filling = false;
+                return;
+            }
+            selected.Id = id;
+            lblIdNote.Text = "New journey: its id can change until the module is saved.";
+            lblIdNote.ForeColor = SystemColors.GrayText;
+            RefreshItem(selected);
+        }
+
+        #endregion
 
         protected override void Dispose(bool disposing)
         {
             if (disposing)
             {
-                _nameFont?.Dispose();
-                _infoFont?.Dispose();
-                foreach (var img in _spriteCache.Values) img?.Dispose();
-                _spriteCache.Clear();
+                foreach (var img in iconThumbs.Values) img?.Dispose();
+                iconThumbs.Clear();
+                battleIcon?.Dispose();
+                tips.Dispose();
             }
             base.Dispose(disposing);
         }

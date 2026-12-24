@@ -48,7 +48,17 @@ namespace OmnipetModuleEditor.Tabs
         {
             InitializeComponent();
             this.Name = "QuestEventTab";
+            // Journeys may have been added on the Battle tab since.
+            this.VisibleChanged += (s, e) =>
+            {
+                if (Visible && JourneysProvider != null)
+                    eventPanel.LoadJourneys(JourneysProvider());
+            };
         }
+
+        /// <summary>The Battle tab's journeys, saved or not: an encounter
+        /// event names one. Without it the events read battle.json.</summary>
+        public Func<IEnumerable<JourneyRef>> JourneysProvider { get; set; }
 
         /// <summary>
         /// Sets the module context for this tab.
@@ -189,7 +199,7 @@ namespace OmnipetModuleEditor.Tabs
                     BackColor = SystemColors.Control
                 };
                 mainLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
-                mainLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 40F));
+                mainLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
                 // Initialize BindingSource
                 bindingSource = new BindingSource();
@@ -291,28 +301,14 @@ namespace OmnipetModuleEditor.Tabs
                 dgvQuests.CellValueChanged += DgvQuests_CellValueChanged;
                 dgvQuests.CurrentCellDirtyStateChanged += DgvQuests_CurrentCellDirtyStateChanged;
 
-                // Button panel
-                var buttonPanel = new FlowLayoutPanel
-                {
-                    Dock = DockStyle.Fill,
-                    FlowDirection = FlowDirection.LeftToRight,
-                    Padding = new Padding(4),
-                    AutoSize = false,
-                    AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                    WrapContents = false
-                };
-
-                btnAdd = new Button { Text = "Add", Width = 70, Margin = new Padding(0, 0, 4, 0) };
-                btnRemove = new Button { Text = "Remove", Width = 70, Margin = new Padding(0, 0, 4, 0) };
+                btnAdd = new Button { Text = "Add" };
+                btnRemove = new Button { Text = "Remove" };
 
                 btnAdd.Click += BtnAdd_Click;
                 btnRemove.Click += BtnRemove_Click;
 
-                buttonPanel.Controls.Add(btnAdd);
-                buttonPanel.Controls.Add(btnRemove);
-
                 mainLayout.Controls.Add(dgvQuests, 0, 0);
-                mainLayout.Controls.Add(buttonPanel, 0, 1);
+                mainLayout.Controls.Add(LayoutStandards.ListButtonRow(dgvQuests, btnAdd, btnRemove), 0, 1);
 
                 this.Controls.Add(mainLayout);
             }
@@ -640,6 +636,8 @@ namespace OmnipetModuleEditor.Tabs
             /// <summary>events.json's other blocks, which the Connect Points
             /// and Schedule sub-tabs edit: kept here so one file is written.</summary>
             public ConnectPoints ConnectPoints { get; private set; } = new ConnectPoints();
+            private DataGridViewComboBoxColumn colJourney;
+            private DataGridViewComboBoxColumn colAfterEvent;
             public Dictionary<string, List<string>> Schedule { get; private set; } = new Dictionary<string, List<string>>();
             public List<string> ItemNames => itemNames;
 
@@ -654,6 +652,42 @@ namespace OmnipetModuleEditor.Tabs
                 this.module = module;
                 LoadItemsFromJson();
                 LoadEventsFromJson();
+                LoadJourneys(JourneyData.LoadRefs(modulePath, module));
+            }
+
+            /// <summary>The Journey column's choices: the module's special and
+            /// event journeys, and any id an event names that none of them
+            /// has (kept, so saving does not drop it).</summary>
+            public void LoadJourneys(IEnumerable<JourneyRef> journeys)
+            {
+                var choices = new List<JourneyData.Choice>
+                {
+                    new JourneyData.Choice { Key = "", Text = "(default journey)" }
+                };
+                foreach (var j in journeys ?? Enumerable.Empty<JourneyRef>())
+                    if (j.Type == Journey.Special || j.Type == Journey.EventType)
+                        choices.Add(new JourneyData.Choice { Key = j.Id, Text = j.Label });
+                foreach (var id in events.Select(ev => ev.JourneyKey).Where(id => id != "").Distinct())
+                    if (!choices.Any(c => c.Key == id))
+                        choices.Add(new JourneyData.Choice { Key = id, Text = id + " (not a special or event journey)" });
+                colJourney.DataSource = choices;
+            }
+
+            /// <summary>The After Event column's choices: the module's events
+            /// with a battle, and any id an event names that none of them has
+            /// (kept, so saving does not drop it).</summary>
+            private void LoadAfterEventChoices()
+            {
+                var choices = new List<JourneyData.Choice>
+                {
+                    new JourneyData.Choice { Key = "", Text = "(none)" }
+                };
+                foreach (var ev in events.Where(ev => ev.HasBattle && !string.IsNullOrEmpty(ev.Id)))
+                    choices.Add(new JourneyData.Choice { Key = ev.Id, Text = ev.Name ?? ev.Id });
+                foreach (var id in events.Select(ev => ev.AfterEventKey).Where(id => id != "").Distinct())
+                    if (!choices.Any(c => c.Key == id))
+                        choices.Add(new JourneyData.Choice { Key = id, Text = id + " (no such battle event)" });
+                colAfterEvent.DataSource = choices;
             }
 
             public void Save()
@@ -698,7 +732,7 @@ namespace OmnipetModuleEditor.Tabs
                     BackColor = SystemColors.Control
                 };
                 mainLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
-                mainLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 40F));
+                mainLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
                 // Initialize BindingSource
                 bindingSource = new BindingSource();
@@ -749,8 +783,18 @@ namespace OmnipetModuleEditor.Tabs
                     ReadOnly = false
                 };
                 colUntilFriend.ToolTipText =
-                    "SpecialEncounter: the event stops once its Digimon is a Friend of the module (beaten as a battle.json enemy with Friend set). Digimon World's recruits are met until recruited.";
+                    "SpecialEncounter: the event stops once its Digimon is a Friend of the module (beaten as a journey's round pet marked Friend). Digimon World's recruits are met until recruited.";
                 dgvEvents.Columns.Add(colUntilFriend);
+
+                var colOnce = new DataGridViewCheckBoxColumn
+                {
+                    DataPropertyName = "Once",
+                    HeaderText = "Once",
+                    ReadOnly = false
+                };
+                colOnce.ToolTipText =
+                    "The event ends when its own battle is won (the device's Event Battles that do not recur once cleared). A lost or refused battle can come again.";
+                dgvEvents.Columns.Add(colOnce);
 
                 // Event Type column
                 var colEventType = new DataGridViewComboBoxColumn
@@ -797,6 +841,21 @@ namespace OmnipetModuleEditor.Tabs
                     "Round within that area.";
                 dgvEvents.Columns.Add(colRound);
 
+                // Journey column: whose area/round the encounter is
+                colJourney = new DataGridViewComboBoxColumn
+                {
+                    Name = "Journey",
+                    DataPropertyName = "JourneyKey",
+                    HeaderText = "Journey",
+                    DisplayMember = "Text",
+                    ValueMember = "Key",
+                    FlatStyle = FlatStyle.Flat,
+                    DataSource = new List<JourneyData.Choice> { new JourneyData.Choice { Key = "", Text = "(default journey)" } }
+                };
+                colJourney.ToolTipText =
+                    "EnemyBattle, PoolBattle and BattleRun: the journey (Battle tab) their Area and Round are in; (default journey) is the module's first special journey. FriendBattle: the journey whose friend-marked pets it offers; (default journey) is any journey. Other types ignore it.";
+                dgvEvents.Columns.Add(colJourney);
+
                 // Item column - set up with initial data source
                 var colItem = new DataGridViewComboBoxColumn
                 {
@@ -826,10 +885,10 @@ namespace OmnipetModuleEditor.Tabs
                     DataPropertyName = "Trigger",
                     HeaderText = "Trigger",
                     FlatStyle = FlatStyle.Flat,
-                    DataSource = new List<string> { "", "random", "adventure", "area_clear", "connection", "schedule" }
+                    DataSource = new List<string> { "", "random", "adventure", "area_clear", "connection", "any_battle", "schedule" }
                 };
                 colTrigger.ToolTipText =
-                    "When the event is considered. random (or empty): the hourly roll, Chance a weight among the module's random events. adventure / area_clear / connection: after an adventure battle, an area clear, or a battle with another device or pet, Chance a chance in 100. schedule: at the times of the pet's Encounter Time group on the Schedule tab.";
+                    "When the event is considered. random (or empty): the hourly roll, Chance a weight among the module's random events. adventure / area_clear / connection: after an adventure battle, an area clear, or a battle with another device or pet, Chance a chance in 100. any_battle: after a battle of any type (adventure, connection or Event Battle), Chance a chance in 100. schedule: at the times of the pet's Encounter Time group on the Schedule tab.";
                 dgvEvents.Columns.Add(colTrigger);
 
                 var colOutcome = new DataGridViewComboBoxColumn
@@ -848,8 +907,29 @@ namespace OmnipetModuleEditor.Tabs
                     "For a connection trigger: the battle format it has to be fought on (IC, DMM ...). Empty: any. Device numbers repeat across formats: a Digimon Mini Ver.1 and an iC 10X both read 1.");
                 AddTextColumn("VersionsText", "Versions",
                     "The pet versions the event is for, as in 1, 2. Empty for all.");
+                AddTextColumn("MinStage", "Min Stage",
+                    "Only for pets of at least this stage. 0: any. DMXW's Ballistamon: Stage III or higher.");
+                AddTextColumn("MinEffort", "Min Effort",
+                    "Only for pets with at least this much effort. 0: any. On a module whose trainings give 1 effort each (DMXW), the trainings since the pet last evolved: \"train at least 5 times\".");
+                AddTextColumn("FormsText", "Forms",
+                    "Only for pets of these names, as in OmniShoutmon, ZeigGreymon. Empty: any. For a battle trigger, the pets in that battle. DMXW's Armamon: World 20 cleared as one of three Digimon.");
                 AddTextColumn("TriggerAreasText", "Areas",
                     "For an adventure or area_clear trigger: the adventure areas whose battles roll it (the area fought in, or the one just cleared), as in 8, 9. Empty for any area. Digimon World's recruits are met in their own region.");
+                colAfterEvent = new DataGridViewComboBoxColumn
+                {
+                    Name = "AfterEvent",
+                    DataPropertyName = "AfterEventKey",
+                    HeaderText = "After Event",
+                    DisplayMember = "Text",
+                    ValueMember = "Key",
+                    FlatStyle = FlatStyle.Flat,
+                    DataSource = new List<JourneyData.Choice> { new JourneyData.Choice { Key = "", Text = "(none)" } }
+                };
+                colAfterEvent.ToolTipText =
+                    "An event chain: this event stays locked until the chosen event's battle has been won, by any pet of the module, and After Wins more battles of any type have been won since.";
+                dgvEvents.Columns.Add(colAfterEvent);
+                AddTextColumn("AfterEventWinsText", "After Wins",
+                    "With After Event: how many battles of any type must be won after it. Empty means 1 (\"win one more battle of any type\"); 0 opens the event as soon as the chosen one is won.");
                 AddTextColumn("Shop", "Shop",
                     "ShopAccess: the shop.json shop it opens. Mark that shop Event Only on the Shop tab so nothing else opens it.");
                 AddTextColumn("AccessMinutes", "Access Min",
@@ -893,36 +973,36 @@ namespace OmnipetModuleEditor.Tabs
                     FlatStyle = FlatStyle.Flat
                 };
                 colItemPool.ToolTipText =
-                    "ItemPackage or BattleRun: one of these items at random, drawn each time the event happens, instead of Item (the iC 20X's Special Coliseum: any Attack +2 weapon). Click to edit.";
+                    "ItemPackage or BattleRun: one of these items at random, drawn each time the event happens, instead of Item (the iC 20X's Special Coliseum: any Attack +2 weapon). Each line is equally likely: list an item twice to make it twice as common. Click to edit.";
                 dgvEvents.Columns.Add(colItemPool);
                 dgvEvents.CellContentClick += DgvEvents_CellContentClick;
                 dgvEvents.DataError += (s, e) => { e.ThrowException = false; };
+                // The After Event choices show the events' names and types.
+                dgvEvents.CellEndEdit += (s, e) =>
+                {
+                    var property = dgvEvents.Columns[e.ColumnIndex].DataPropertyName;
+                    if (property == "Name" || property == "Type")
+                        dgvEvents.BeginInvoke((Action)LoadAfterEventChoices);
+                };
+                // Only an encounter event fights a journey.
+                dgvEvents.CellBeginEdit += (s, e) =>
+                {
+                    if (dgvEvents.Columns[e.ColumnIndex] == colJourney && e.RowIndex >= 0 && e.RowIndex < events.Count
+                        && !events[e.RowIndex].FightsJourney && events[e.RowIndex].Journey == null)
+                        e.Cancel = true;
+                };
 
                 // Remove the problematic CellFormatting event
                 // dgvEvents.CellFormatting += DgvEvents_CellFormatting;
 
-                // Button panel
-                var buttonPanel = new FlowLayoutPanel
-                {
-                    Dock = DockStyle.Fill,
-                    FlowDirection = FlowDirection.LeftToRight,
-                    Padding = new Padding(4),
-                    AutoSize = false,
-                    AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                    WrapContents = false
-                };
-
-                btnAdd = new Button { Text = "Add", Width = 70, Margin = new Padding(0, 0, 4, 0) };
-                btnRemove = new Button { Text = "Remove", Width = 70, Margin = new Padding(0, 0, 4, 0) };
+                btnAdd = new Button { Text = "Add" };
+                btnRemove = new Button { Text = "Remove" };
 
                 btnAdd.Click += BtnAdd_Click;
                 btnRemove.Click += BtnRemove_Click;
 
-                buttonPanel.Controls.Add(btnAdd);
-                buttonPanel.Controls.Add(btnRemove);
-
                 mainLayout.Controls.Add(dgvEvents, 0, 0);
-                mainLayout.Controls.Add(buttonPanel, 0, 1);
+                mainLayout.Controls.Add(LayoutStandards.ListButtonRow(dgvEvents, btnAdd, btnRemove), 0, 1);
 
                 this.Controls.Add(mainLayout);
             }
@@ -1022,6 +1102,7 @@ namespace OmnipetModuleEditor.Tabs
                         eventItem.Id = Guid.NewGuid().ToString();
                 }
 
+                LoadAfterEventChoices();
                 bindingSource.DataSource = events;
                 bindingSource.ResetBindings(false);
                 
@@ -1097,6 +1178,7 @@ namespace OmnipetModuleEditor.Tabs
                 };
                 
                 events.Add(newEvent);
+                LoadAfterEventChoices();
                 bindingSource.ResetBindings(false);
 
                 // Select the newly added row
@@ -1126,6 +1208,7 @@ namespace OmnipetModuleEditor.Tabs
                     if (result == DialogResult.Yes)
                     {
                         events.Remove(selectedEvent);
+                        LoadAfterEventChoices();
                         bindingSource.ResetBindings(false);
                     }
                 }
@@ -1145,6 +1228,7 @@ namespace OmnipetModuleEditor.Tabs
                 var newEvent = ClipboardListUtils.DeepClone(copiedEvent);
                 newEvent.Id = Guid.NewGuid().ToString();
                 events.Add(newEvent);
+                LoadAfterEventChoices();
                 bindingSource.ResetBindings(false);
                 if (dgvEvents.Rows.Count > 0)
                 {
@@ -1167,6 +1251,7 @@ namespace OmnipetModuleEditor.Tabs
                 Width = 760;
                 Height = 420;
                 StartPosition = FormStartPosition.CenterParent;
+                FormFit.FitOnLoad(this);
                 grid = new DataGridView
                 {
                     Dock = DockStyle.Fill,
@@ -1223,6 +1308,7 @@ namespace OmnipetModuleEditor.Tabs
                 Width = 520;
                 Height = 560;
                 StartPosition = FormStartPosition.CenterParent;
+                FormFit.FitOnLoad(this);
                 grid = new DataGridView
                 {
                     Dock = DockStyle.Fill,

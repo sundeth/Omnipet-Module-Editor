@@ -34,6 +34,7 @@ namespace OmnipetModuleEditor.Tabs
         private NumericUpDown numDeviceVersion;
         private ComboBox cmbUnlock;
         private NumericUpDown numArea;
+        private ComboBox cmbJourney;
         private NumericUpDown numCooldown;
         private ToolTip toolTip;
 
@@ -55,7 +56,17 @@ namespace OmnipetModuleEditor.Tabs
         {
             InitializeComponent();
             this.Name = "PasswordTab";
+            // Journeys may have been added on the Battle tab since.
+            this.VisibleChanged += (s, e) =>
+            {
+                if (Visible && JourneysProvider != null)
+                    PopulateJourneyCombo(JourneysProvider());
+            };
         }
+
+        /// <summary>The Battle tab's journeys, saved or not: an encounter
+        /// code may name one. Without it the tab reads battle.json.</summary>
+        public Func<IEnumerable<JourneyRef>> JourneysProvider { get; set; }
 
         /// <summary>
         /// Sets the module context for this tab.
@@ -70,6 +81,7 @@ namespace OmnipetModuleEditor.Tabs
             PopulateUnlockCombo();
             PopulateCodesIconCombo();
             LoadPasswordsFromJson();
+            PopulateJourneyCombo(null);
             PopulatePasswordList();
             UpdateTypeFields();
         }
@@ -103,7 +115,7 @@ namespace OmnipetModuleEditor.Tabs
             };
             leftPanel.RowStyles.Add(new RowStyle(SizeType.Absolute, 62F));
             leftPanel.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
-            leftPanel.RowStyles.Add(new RowStyle(SizeType.Absolute, 40F));
+            leftPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
             // How the game's Specials menu shows these codes: one name and
             // one icon for the whole file.
@@ -136,20 +148,11 @@ namespace OmnipetModuleEditor.Tabs
             lstPasswords.SelectedIndexChanged += LstPasswords_SelectedIndexChanged;
             leftPanel.Controls.Add(lstPasswords, 0, 1);
 
-            var buttonPanel = new FlowLayoutPanel
-            {
-                Dock = DockStyle.Fill,
-                FlowDirection = FlowDirection.LeftToRight,
-                Padding = new Padding(4),
-                WrapContents = false
-            };
-            btnAdd = new Button { Text = "Add", Width = 70, Margin = new Padding(0, 0, 4, 0) };
-            btnRemove = new Button { Text = "Remove", Width = 70, Margin = new Padding(0, 0, 4, 0) };
+            btnAdd = new Button { Text = "Add" };
+            btnRemove = new Button { Text = "Remove" };
             btnAdd.Click += BtnAdd_Click;
             btnRemove.Click += BtnRemove_Click;
-            buttonPanel.Controls.Add(btnAdd);
-            buttonPanel.Controls.Add(btnRemove);
-            leftPanel.Controls.Add(buttonPanel, 0, 2);
+            leftPanel.Controls.Add(LayoutStandards.ListButtonRow(lstPasswords, btnAdd, btnRemove), 0, 2);
 
             mainLayout.Controls.Add(leftPanel, 0, 0);
 
@@ -158,7 +161,7 @@ namespace OmnipetModuleEditor.Tabs
             {
                 Dock = DockStyle.Fill,
                 ColumnCount = 2,
-                RowCount = 12,
+                RowCount = 13,
                 Padding = new Padding(16, 8, 8, 8),
                 AutoSize = true
             };
@@ -226,6 +229,12 @@ namespace OmnipetModuleEditor.Tabs
             numArea = new NumericUpDown { Dock = DockStyle.Left, Minimum = 1, Maximum = 9999, Width = 80, Value = 1 };
             toolTip.SetToolTip(numArea, "Special encounter area (round 1).");
             rightPanel.Controls.Add(numArea, 1, row++);
+
+            rightPanel.Controls.Add(new Label { Text = "Journey:", TextAlign = ContentAlignment.MiddleRight, Dock = DockStyle.Fill }, 0, row);
+            cmbJourney = new ComboBox { Dock = DockStyle.Left, DropDownStyle = ComboBoxStyle.DropDownList, Width = 260 };
+            toolTip.SetToolTip(cmbJourney,
+                "The journey (Battle tab) Area is in. Empty: the module's first special journey.");
+            rightPanel.Controls.Add(cmbJourney, 1, row++);
 
             rightPanel.Controls.Add(new Label { Text = "Cooldown:", TextAlign = ContentAlignment.MiddleRight, Dock = DockStyle.Fill }, 0, row);
             numCooldown = new NumericUpDown { Dock = DockStyle.Left, Minimum = -1, Maximum = 999999, Width = 80, Value = 0 };
@@ -332,6 +341,19 @@ namespace OmnipetModuleEditor.Tabs
 
             foreach (var name in petEntries.Select(p => p.Item1).Distinct().OrderBy(n => n))
                 cmbPet.Items.Add(name);
+        }
+
+        /// <summary>The Journey combo: (default), the module's special and
+        /// event journeys, and the ids codes name that none of them has.</summary>
+        private void PopulateJourneyCombo(IEnumerable<JourneyRef> journeys)
+        {
+            var list = (journeys ?? JourneyData.LoadRefs(modulePath, module)).ToList();
+            string current = JourneyData.SelectedKey(cmbJourney);
+            JourneyData.FillJourneyCombo(cmbJourney, list, "(first special journey)",
+                j => j.Type == Journey.Special || j.Type == Journey.EventType, current);
+            foreach (var id in (passwords ?? new List<Password>()).Select(p => p.Journey).Where(id => !string.IsNullOrEmpty(id)).Distinct())
+                if (!cmbJourney.Items.Cast<object>().Any(o => (o as JourneyData.Choice)?.Key == id))
+                    cmbJourney.Items.Add(new JourneyData.Choice { Key = id, Text = id + " (not a special or event journey)" });
         }
 
         private void PopulateUnlockCombo()
@@ -451,6 +473,7 @@ namespace OmnipetModuleEditor.Tabs
             numDeviceVersion.Value = Math.Max(numDeviceVersion.Minimum, Math.Min(numDeviceVersion.Maximum, pw.DeviceVersion ?? -1));
             cmbUnlock.SelectedItem = string.IsNullOrEmpty(pw.Unlock) ? "" : pw.Unlock;
             numArea.Value = Math.Max(numArea.Minimum, Math.Min(numArea.Maximum, pw.Area ?? 1));
+            JourneyData.SelectJourney(cmbJourney, pw.Journey);
             numCooldown.Value = Math.Max(numCooldown.Minimum, Math.Min(numCooldown.Maximum, pw.Cooldown));
             UpdateTypeFields();
         }
@@ -467,6 +490,7 @@ namespace OmnipetModuleEditor.Tabs
             numDeviceVersion.Value = -1;
             cmbUnlock.SelectedIndex = 0;
             numArea.Value = 1;
+            JourneyData.SelectJourney(cmbJourney, "");
             numCooldown.Value = 0;
             UpdateTypeFields();
         }
@@ -484,6 +508,7 @@ namespace OmnipetModuleEditor.Tabs
             numDeviceVersion.Enabled = type == "pet";
             cmbUnlock.Enabled = type == "unlock";
             numArea.Enabled = type == "encounter";
+            cmbJourney.Enabled = type == "encounter";
         }
 
         #endregion
@@ -557,6 +582,8 @@ namespace OmnipetModuleEditor.Tabs
                 ? (int?)numDeviceVersion.Value : null;
             selectedPassword.Unlock = type == "unlock" ? (cmbUnlock.SelectedItem?.ToString() ?? "") : null;
             selectedPassword.Area = type == "encounter" ? (int?)numArea.Value : null;
+            string journey = JourneyData.SelectedKey(cmbJourney);
+            selectedPassword.Journey = type == "encounter" && journey != "" ? journey : null;
         }
 
         private void BtnSave_Click(object sender, EventArgs e)

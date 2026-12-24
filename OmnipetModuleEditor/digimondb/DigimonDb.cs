@@ -177,7 +177,7 @@ namespace OmnipetModuleEditor.DigimonSync
             }
             else if (key == Norm("Whamon"))
             {
-                if (stage == 4) targetId = "whamon_2";  // Whamon (Champion)
+                if (stage == 4) targetId = "whamon_2";  // Whamon (Adult)
                 else if (stage == 5) targetId = "whamon"; // Whamon (Perfect)
             }
             if (targetId != null && _byId.TryGetValue(targetId, out var special))
