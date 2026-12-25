@@ -63,6 +63,9 @@ namespace OmnipetModuleEditor.docgenerators
             if (item.BoostTime > 0) parts.Add($"lasts {item.BoostTime} min");
             if (item.ExpiresAtMidnight) parts.Add("ends at midnight");
             if (item.Reusable) parts.Add("reusable");
+            if (item.Permanent) parts.Add("permanent: always in the inventory");
+            if (item.NeverRefused) parts.Add("never refused: eaten even when full");
+            if (item.CountsOnReceive) parts.Add("counts when received");
             if (item.MinStage > 0 || item.MaxStage > 0)
                 parts.Add($"stages {item.MinStage}-{(item.MaxStage > 0 ? item.MaxStage.ToString() : "+")}");
             if (!string.IsNullOrEmpty(item.Target)) parts.Add($"target {item.Target}");

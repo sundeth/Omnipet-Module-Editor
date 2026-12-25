@@ -26,8 +26,6 @@ namespace OmnipetModuleEditor
         private System.Windows.Forms.ToolStripMenuItem menuEdit;
         private System.Windows.Forms.ToolStripMenuItem menuEditEvolutions;
         private System.Windows.Forms.ToolStripMenuItem menuEnemyEditor;
-        private System.Windows.Forms.ToolStripMenuItem menuSpecialEncounters;
-        private System.Windows.Forms.ToolStripMenuItem menuUpdateAtkSprites;
         private System.Windows.Forms.ToolStripMenuItem menuDigimonDb;
         private System.Windows.Forms.ToolStripMenuItem menuDigimonRecordMatch;
         private System.Windows.Forms.ToolStripMenuItem menuDigimonValidateNames;
@@ -80,8 +78,6 @@ namespace OmnipetModuleEditor
             this.menuEdit = new System.Windows.Forms.ToolStripMenuItem();
             this.menuEditEvolutions = new System.Windows.Forms.ToolStripMenuItem();
             this.menuEnemyEditor = new System.Windows.Forms.ToolStripMenuItem();
-            this.menuSpecialEncounters = new System.Windows.Forms.ToolStripMenuItem();
-            this.menuUpdateAtkSprites = new System.Windows.Forms.ToolStripMenuItem();
             this.menuDigimonDb = new System.Windows.Forms.ToolStripMenuItem();
             this.menuDigimonRecordMatch = new System.Windows.Forms.ToolStripMenuItem();
             this.menuDigimonValidateNames = new System.Windows.Forms.ToolStripMenuItem();
@@ -167,7 +163,6 @@ namespace OmnipetModuleEditor
             this.menuTools.DropDownItems.AddRange(new System.Windows.Forms.ToolStripItem[] {
                 this.menuModuleReport,
                 this.menuExportSprites,
-                this.menuUpdateAtkSprites,
                 this.menuGeneratePetIndex,
                 this.menuImportCollection});
             this.menuTools.Name = "menuTools";
@@ -242,8 +237,7 @@ namespace OmnipetModuleEditor
             //
             this.menuEdit.DropDownItems.AddRange(new System.Windows.Forms.ToolStripItem[] {
                 this.menuEditEvolutions,
-                this.menuEnemyEditor,
-                this.menuSpecialEncounters});
+                this.menuEnemyEditor});
             this.menuEdit.Name = "menuEdit";
             this.menuEdit.Size = new System.Drawing.Size(39, 20);
             this.menuEdit.Text = "Edit";
@@ -259,22 +253,8 @@ namespace OmnipetModuleEditor
             //
             this.menuEnemyEditor.Name = "menuEnemyEditor";
             this.menuEnemyEditor.Size = new System.Drawing.Size(180, 22);
-            this.menuEnemyEditor.Text = "Enemy Editor";
+            this.menuEnemyEditor.Text = "Edit Journey";
             this.menuEnemyEditor.Click += new System.EventHandler(this.enemyEditor_Click);
-            //
-            // menuSpecialEncounters
-            //
-            this.menuSpecialEncounters.Name = "menuSpecialEncounters";
-            this.menuSpecialEncounters.Size = new System.Drawing.Size(180, 22);
-            this.menuSpecialEncounters.Text = "Special Encounters";
-            this.menuSpecialEncounters.Click += new System.EventHandler(this.specialEncounters_Click);
-            //
-            // menuUpdateAtkSprites
-            //
-            this.menuUpdateAtkSprites.Name = "menuUpdateAtkSprites";
-            this.menuUpdateAtkSprites.Size = new System.Drawing.Size(180, 22);
-            this.menuUpdateAtkSprites.Text = "Update ATK Sprites";
-            this.menuUpdateAtkSprites.Click += new System.EventHandler(this.updateAtkSprites_Click);
             //
             // menuDigimonDb
             //
@@ -330,7 +310,7 @@ namespace OmnipetModuleEditor
             this.tabControlMain.Margin = new System.Windows.Forms.Padding(2, 2, 2, 2);
             this.tabControlMain.Name = "tabControlMain";
             this.tabControlMain.SelectedIndex = 0;
-            this.tabControlMain.Size = new System.Drawing.Size(1125, 739);
+            this.tabControlMain.Size = new System.Drawing.Size(1125, 750);
             this.tabControlMain.TabIndex = 1;
             //
             // panelBottom
@@ -338,16 +318,16 @@ namespace OmnipetModuleEditor
             this.panelBottom.Controls.Add(this.buttonSave);
             this.panelBottom.Controls.Add(this.buttonCancel);
             this.panelBottom.Dock = System.Windows.Forms.DockStyle.Bottom;
-            this.panelBottom.Location = new System.Drawing.Point(0, 763);
+            this.panelBottom.Location = new System.Drawing.Point(0, 774);
             this.panelBottom.Margin = new System.Windows.Forms.Padding(2, 2, 2, 2);
             this.panelBottom.Name = "panelBottom";
-            this.panelBottom.Size = new System.Drawing.Size(1125, 49);
+            this.panelBottom.Size = new System.Drawing.Size(1125, 38);
             this.panelBottom.TabIndex = 2;
             //
             // buttonSave
             //
             this.buttonSave.Anchor = ((System.Windows.Forms.AnchorStyles)((System.Windows.Forms.AnchorStyles.Bottom | System.Windows.Forms.AnchorStyles.Right)));
-            this.buttonSave.Location = new System.Drawing.Point(960, 12);
+            this.buttonSave.Location = new System.Drawing.Point(960, 7);
             this.buttonSave.Margin = new System.Windows.Forms.Padding(2, 2, 2, 2);
             this.buttonSave.Name = "buttonSave";
             this.buttonSave.Size = new System.Drawing.Size(75, 24);
@@ -359,7 +339,7 @@ namespace OmnipetModuleEditor
             // buttonCancel
             //
             this.buttonCancel.Anchor = ((System.Windows.Forms.AnchorStyles)((System.Windows.Forms.AnchorStyles.Bottom | System.Windows.Forms.AnchorStyles.Right)));
-            this.buttonCancel.Location = new System.Drawing.Point(1042, 12);
+            this.buttonCancel.Location = new System.Drawing.Point(1042, 7);
             this.buttonCancel.Margin = new System.Windows.Forms.Padding(2, 2, 2, 2);
             this.buttonCancel.Name = "buttonCancel";
             this.buttonCancel.Size = new System.Drawing.Size(75, 24);

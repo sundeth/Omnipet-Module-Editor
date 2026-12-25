@@ -30,6 +30,8 @@ namespace OmnipetModuleEditor.Tabs
         private DeviceDefinition selectedDevice;
         private string pendingSprite = "";
         private List<DeviceEgg> editingEggs = new List<DeviceEgg>();
+        /// <summary>The device's journeys as edited; null for every journey.</summary>
+        private List<string> editingJourneys;
         private bool suppressDirtyTracking;
         private bool isDirty;
 
@@ -42,6 +44,7 @@ namespace OmnipetModuleEditor.Tabs
         private NumericUpDown numBackgroundY;
         private NumericUpDown numBackgroundScale;
         private FlowLayoutPanel eggPanel;
+        private CheckedListBox lstJourneys;
         private Button btnSaveDevice;
         private Button btnCancelDevice;
         private readonly ToolTip toolTip = new ToolTip();
@@ -61,6 +64,13 @@ namespace OmnipetModuleEditor.Tabs
             PopulateDeviceList();
             ClearEditor();
         }
+
+        /// <summary>The Battle tab's journeys, saved or not. Without it the
+        /// list reads battle.json.</summary>
+        public Func<IEnumerable<JourneyRef>> JourneysProvider { get; set; }
+
+        private List<JourneyRef> Journeys() =>
+            (JourneysProvider?.Invoke() ?? JourneyData.LoadRefs(modulePath, module)).ToList();
 
         private void InitializeComponent()
         {
@@ -93,7 +103,7 @@ namespace OmnipetModuleEditor.Tabs
             };
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 30F));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 42F));
+            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
             var title = new Label
             {
@@ -107,26 +117,18 @@ namespace OmnipetModuleEditor.Tabs
 
             deviceListPanel = new Panel
             {
+                Name = "deviceListPanel",
                 Dock = DockStyle.Fill,
                 AutoScroll = true,
                 BackColor = Color.White
             };
             layout.Controls.Add(deviceListPanel, 0, 1);
 
-            var buttons = new FlowLayoutPanel
-            {
-                Dock = DockStyle.Fill,
-                FlowDirection = FlowDirection.LeftToRight,
-                Padding = new Padding(4),
-                WrapContents = false
-            };
-            var btnAdd = new Button { Text = "Add", Width = 70, Height = 30 };
-            var btnRemove = new Button { Text = "Remove", Width = 70, Height = 30 };
+            var btnAdd = new Button { Text = "Add" };
+            var btnRemove = new Button { Text = "Remove" };
             btnAdd.Click += BtnAdd_Click;
             btnRemove.Click += BtnRemove_Click;
-            buttons.Controls.Add(btnAdd);
-            buttons.Controls.Add(btnRemove);
-            layout.Controls.Add(buttons, 0, 2);
+            layout.Controls.Add(LayoutStandards.ListButtonRow(deviceListPanel, btnAdd, btnRemove), 0, 2);
             return layout;
         }
 
@@ -138,7 +140,7 @@ namespace OmnipetModuleEditor.Tabs
                 Dock = DockStyle.Top,
                 AutoSize = true,
                 ColumnCount = 1,
-                RowCount = 4,
+                RowCount = 5,
                 Padding = new Padding(16, 4, 16, 8)
             };
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
@@ -151,6 +153,9 @@ namespace OmnipetModuleEditor.Tabs
 
             var eggs = BuildEggSection();
             layout.Controls.Add(eggs, 0, 2);
+
+            var journeys = BuildJourneySection();
+            layout.Controls.Add(journeys, 0, 3);
 
             var buttons = new TableLayoutPanel
             {
@@ -175,7 +180,7 @@ namespace OmnipetModuleEditor.Tabs
             buttonFlow.Controls.Add(btnSaveDevice);
             buttonFlow.Controls.Add(btnCancelDevice);
             buttons.Controls.Add(buttonFlow, 1, 0);
-            layout.Controls.Add(buttons, 0, 3);
+            layout.Controls.Add(buttons, 0, 4);
 
             scroll.Controls.Add(layout);
             return scroll;
@@ -287,11 +292,13 @@ namespace OmnipetModuleEditor.Tabs
             };
             positionPanel.Controls.Add(new Label { Text = "X", AutoSize = true, Padding = new Padding(0, 5, 3, 0) });
             positionPanel.Controls.Add(numBackgroundX);
-            positionPanel.Controls.Add(new Label { Text = "Y", AutoSize = true, Padding = new Padding(12, 5, 3, 0) });
+            positionPanel.Controls.Add(new Label { Text = "Y", AutoSize = true, Padding = new Padding(8, 5, 3, 0) });
             positionPanel.Controls.Add(numBackgroundY);
 
+            // Three digits: the row fits a 1024 px screen.
             numBackgroundScale = NumberBox(1, 100, 100);
-            positionPanel.Controls.Add(new Label { Text = "Scale", AutoSize = true, Padding = new Padding(12, 5, 3, 0) });
+            numBackgroundScale.Width = 50;
+            positionPanel.Controls.Add(new Label { Text = "Scale", AutoSize = true, Padding = new Padding(8, 5, 3, 0) });
             positionPanel.Controls.Add(numBackgroundScale);
             positionPanel.Controls.Add(new Label { Text = "%", AutoSize = true, Padding = new Padding(3, 5, 0, 0) });
             AddFormRow(fields, "Screen Placement:", positionPanel, 3);
@@ -333,7 +340,7 @@ namespace OmnipetModuleEditor.Tabs
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             layout.Controls.Add(new Label
             {
-                Text = "Click an egg to remove it. Gold borders identify special eggs.",
+                Text = "Click an egg to remove it. Gold borders identify special eggs. A device with no egg names its first Digimon here: the game gives it at once.",
                 AutoSize = true,
                 ForeColor = Color.DimGray,
                 Padding = new Padding(0, 0, 0, 5)
@@ -351,6 +358,81 @@ namespace OmnipetModuleEditor.Tabs
             layout.Controls.Add(eggPanel, 0, 1);
             group.Controls.Add(layout);
             return group;
+        }
+
+        private Control BuildJourneySection()
+        {
+            var group = new GroupBox
+            {
+                Text = "Journeys",
+                Dock = DockStyle.Top,
+                AutoSize = true,
+                Padding = new Padding(8)
+            };
+            var layout = new TableLayoutPanel
+            {
+                Dock = DockStyle.Top,
+                AutoSize = true,
+                ColumnCount = 1,
+                RowCount = 2
+            };
+            layout.Controls.Add(new Label
+            {
+                Text = "The journeys this device's pets belong to: there they meet the round pets of their own device version. None ticked: every journey of the module.",
+                AutoSize = true,
+                MaximumSize = new Size(560, 0),
+                ForeColor = Color.DimGray,
+                Padding = new Padding(0, 0, 0, 5)
+            }, 0, 0);
+            lstJourneys = new CheckedListBox
+            {
+                Width = 420,
+                Height = 110,
+                CheckOnClick = true,
+                IntegralHeight = false
+            };
+            lstJourneys.ItemCheck += (s, e) =>
+            {
+                if (suppressDirtyTracking || selectedDevice == null) return;
+                // ItemCheck fires before the box changes: read it afterwards.
+                BeginInvoke(new Action(ReadJourneyChecks));
+            };
+            toolTip.SetToolTip(lstJourneys,
+                "A device lists the journeys its pets belong to (devices.json journeys); several devices may share one (D-3: one journey for all eight). A pet of the module on a device that lists a journey (or lists none) meets the round pet of its own device version there; any other pet meets a random one.");
+            layout.Controls.Add(lstJourneys, 0, 1);
+            group.Controls.Add(layout);
+            return group;
+        }
+
+        private class JourneyItem
+        {
+            public string Id;
+            public string Text;
+            public override string ToString() => Text;
+        }
+
+        /// <summary>The module's journeys, ticked as the device lists them;
+        /// an id the device lists that no journey has stays listed.</summary>
+        private void FillJourneyList()
+        {
+            bool suppress = suppressDirtyTracking;
+            suppressDirtyTracking = true;
+            lstJourneys.Items.Clear();
+            var listed = editingJourneys ?? new List<string>();
+            foreach (var journey in selectedDevice == null ? new List<JourneyRef>() : Journeys())
+                lstJourneys.Items.Add(new JourneyItem { Id = journey.Id, Text = journey.Label + "  - " + journey.Type },
+                    listed.Contains(journey.Id));
+            foreach (var id in listed.Where(id => !lstJourneys.Items.Cast<JourneyItem>().Any(i => i.Id == id)).ToList())
+                lstJourneys.Items.Add(new JourneyItem { Id = id, Text = id + " (not a journey of this module)" }, true);
+            suppressDirtyTracking = suppress;
+        }
+
+        private void ReadJourneyChecks()
+        {
+            if (selectedDevice == null) return;
+            var ids = lstJourneys.CheckedItems.Cast<JourneyItem>().Select(i => i.Id).ToList();
+            editingJourneys = ids.Count > 0 ? ids : null;
+            isDirty = true;
         }
 
         private NumericUpDown NumberBox(decimal minimum, decimal maximum, decimal value)
@@ -523,6 +605,8 @@ namespace OmnipetModuleEditor.Tabs
             numBackgroundScale.Value = ClampValue(numBackgroundScale, selectedDevice.BackgroundScale < 1 ? 100 : selectedDevice.BackgroundScale);
             pendingSprite = selectedDevice.Sprite ?? "";
             editingEggs = CloneEggs(selectedDevice.Eggs);
+            editingJourneys = selectedDevice.Journeys != null ? new List<string>(selectedDevice.Journeys) : null;
+            FillJourneyList();
             SetImage(pbDeviceSprite, LoadDeviceSprite(pendingSprite));
             suppressDirtyTracking = false;
             isDirty = false;
@@ -553,6 +637,8 @@ namespace OmnipetModuleEditor.Tabs
             numBackgroundScale.Value = 100;
             pendingSprite = "";
             editingEggs = new List<DeviceEgg>();
+            editingJourneys = null;
+            lstJourneys.Items.Clear();
             SetImage(pbDeviceSprite, null);
             eggPanel.Controls.Clear();
             SetImage(pbPreviewDevice, null);
@@ -572,6 +658,7 @@ namespace OmnipetModuleEditor.Tabs
             numBackgroundY.Enabled = enabled;
             numBackgroundScale.Enabled = enabled;
             eggPanel.Enabled = enabled;
+            lstJourneys.Enabled = enabled;
             btnSaveDevice.Enabled = enabled;
             btnCancelDevice.Enabled = enabled;
         }
@@ -647,7 +734,7 @@ namespace OmnipetModuleEditor.Tabs
                 Margin = new Padding(2),
                 Cursor = Cursors.Hand
             };
-            toolTip.SetToolTip(button, "Add a stage 0 egg to this device.");
+            toolTip.SetToolTip(button, "Add a stage 0 egg to this device, or, for a device with no egg, the Digimon it starts with (given at once, no hatching).");
             button.Click += (s, e) => AddEgg();
             return button;
         }
@@ -661,14 +748,18 @@ namespace OmnipetModuleEditor.Tabs
         private void AddEgg()
         {
             if (selectedDevice == null) return;
+            // The eggs first; then every other form, for a device with no egg
+            // that gives its first Digimon at once (the Mini Xros Wars; the
+            // game's utils.egg_rules.starting_forms).
             var available = eggPets
-                .Where(p => p.Stage == 0)
-                .OrderBy(p => p.Version)
+                .OrderBy(p => p.Stage == 0 ? 0 : 1)
+                .ThenBy(p => p.Version)
+                .ThenBy(p => p.Stage)
                 .ThenBy(p => p.Name, StringComparer.OrdinalIgnoreCase)
                 .ToList();
             if (available.Count == 0)
             {
-                MessageBox.Show("This module has no stage 0 pets to add.", "Add Egg", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageBox.Show("This module has no pets to add.", "Add Egg", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
 
@@ -785,6 +876,9 @@ namespace OmnipetModuleEditor.Tabs
             selectedDevice.BackgroundY = (int)numBackgroundY.Value;
             selectedDevice.BackgroundScale = (int)numBackgroundScale.Value;
             selectedDevice.Eggs = CloneEggs(editingEggs);
+            // An empty list is left out of devices.json: every journey.
+            selectedDevice.Journeys = editingJourneys != null && editingJourneys.Count > 0
+                ? new List<string>(editingJourneys) : null;
             isDirty = false;
             PopulateDeviceList();
             ReselectCurrentListItem();
@@ -991,7 +1085,7 @@ namespace OmnipetModuleEditor.Tabs
                 MinimizeBox = false;
                 ClientSize = new Size(320, 104);
 
-                var label = new Label { Text = "Stage 0 pet:", Location = new Point(12, 14), AutoSize = true };
+                var label = new Label { Text = "Egg, or the Digimon a device starts with:", Location = new Point(12, 14), AutoSize = true };
                 combo = new ComboBox { Location = new Point(12, 34), Width = 296, DropDownStyle = ComboBoxStyle.DropDownList };
                 foreach (var egg in eggs)
                     combo.Items.Add(new EggChoice(egg));
@@ -1014,7 +1108,8 @@ namespace OmnipetModuleEditor.Tabs
                 public EggChoice(Pet pet) { Pet = pet; }
                 public override string ToString()
                 {
-                    return Pet.Name + " (Version " + Pet.Version + ")" + (Pet.Special ? " ★" : "");
+                    return Pet.Name + " (Version " + Pet.Version + ")" + (Pet.Special ? " ★" : "") +
+                        (Pet.Stage == 0 ? "" : " - no egg, stage " + Pet.Stage);
                 }
             }
         }

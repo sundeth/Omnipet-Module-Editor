@@ -195,6 +195,8 @@ namespace OmnipetModuleEditor.docgenerators
                 case "encounter":
                     // utils_unlocks.check_encounter_unlocks: an amount of Friends, or
                     // the enemy whose Unlock names it (a Friend joining, an Event Battle).
+                    if (unlock.EveryFriend == true)
+                        return "Unlocked once every Friend the module's battles can make has joined.";
                     if (unlock.Amount.HasValue && unlock.Amount > 0)
                         return $"Unlocked once {unlock.Amount} Friends have joined.";
                     return "Unlocked by beating the enemy that grants it (its Unlock in the enemies list).";

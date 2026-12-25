@@ -6,6 +6,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.IO.Compression;
+using System.Linq;
 using System.Windows.Forms;
 
 namespace OmnipetModuleEditor.Controls
@@ -24,6 +25,60 @@ namespace OmnipetModuleEditor.Controls
         private readonly Button btnDownload;
         private readonly Button btnImport;
         private readonly Button btnRefresh;
+
+        // Animate toggle: each box plays the animation its frame belongs to
+        private readonly CheckBox chkAnimate;
+        private readonly System.Windows.Forms.Timer animationTimer;
+        private readonly ToolTip toolTip = new ToolTip();
+        private List<Image> currentSprites;
+        private Image mirroredNope;
+        private int animationPhase;
+
+        /// <summary>
+        /// The frames each box plays when animated, as the game's Animation table
+        /// (models/animation.py) draws them: IDLE, TRAIN, ATK, EAT and NAP alternate
+        /// their pair, HAPPY and ANGRY alternate with IDLE1, SICK and LOSE with ANGRY.
+        /// Each box starts on its own frame. NOPE keeps its frame and turns around
+        /// every second, as the game's pet does.
+        /// </summary>
+        private static readonly int[][] AnimationFrames =
+        {
+            new[] { 0, 1 }, new[] { 1, 0 }, new[] { 2, 0 }, new[] { 3, 0 },
+            new[] { 4, 5 }, new[] { 5, 4 }, new[] { 6, 7 }, new[] { 7, 6 },
+            new[] { 8, 9 }, new[] { 9, 8 }, new[] { 10 }, new[] { 11, 12 },
+            new[] { 12, 11 }, new[] { 13, 3 }, new[] { 14, 3 }
+        };
+        private const int NopeFrame = 10;
+        // Pairs change every phase, NOPE turns every two; 8 for the `_kun` idle, 10 for a card egg's hatching
+        private const int AnimationPhases = 40;
+        private const int AnimationIntervalMs = 500; // the game shows a frame for about half a second
+
+        private const string DmcAnimateTip =
+            "Play each frame's animation as the game does: IDLE, TRAIN, ATK, EAT and NAP alternate their pair, " +
+            "HAPPY and ANGRY alternate with IDLE1, SICK and LOSE with ANGRY, NOPE turns around.\n" +
+            "A missing frame shows empty.";
+
+        // The Digimon (`_dmc`) view: frames 0-14 and the special (15).
+        private readonly TableLayoutPanel dmcLayout;
+
+        // The view of a device's own format (OwnFormat: the DinoKun's `_kun`,
+        // the Tamagotchis' `_chi`) or of a Vital Bracelet card's set, which no
+        // module names (VbFormat.Own): each frame drawn at its own size, whole
+        // pixels (never squeezed into a square), captioned with its pose.
+        // Built the first time such a module's pet is shown; Import, Refresh
+        // and Animate move into it.
+        private const int OwnCaptionHeight = 14;
+        private TableLayoutPanel ownLayout;
+        private TableLayoutPanel ownButtons;
+        private FlowLayoutPanel ownFrames;
+        private Font ownCaptionFont;
+        private readonly List<PictureBox> ownBoxes = new List<PictureBox>();
+        private readonly List<Label> ownCaptions = new List<Label>();
+        private OwnFormat ownBuilt;     // the format the boxes were made for
+        private int[][] ownPlay;        // each box's frames when animated
+        private OwnFormat own;          // the format shown; null: the Digimon view
+        private PictureBox ownPortrait; // a card's splash, in a column of its own
+        private const int OwnPortraitWidth = 76;
 
         /// <summary>
         /// The current pet whose sprites are being displayed.
@@ -45,7 +100,7 @@ namespace OmnipetModuleEditor.Controls
         /// </summary>
         public PetSpritePanel()
         {
-            var layout = new TableLayoutPanel
+            var layout = dmcLayout = new TableLayoutPanel
             {
                 Dock = DockStyle.Fill,
                 ColumnCount = 10,
@@ -103,6 +158,23 @@ namespace OmnipetModuleEditor.Controls
                 Font = new Font(FontFamily.GenericSansSerif, 6.5f, FontStyle.Regular)
             };
             layout.Controls.Add(btnImport, 9, 0);
+
+            // Animate toggle under Download and Import (row 1, columns 8-9)
+            chkAnimate = new CheckBox
+            {
+                Text = "Animate",
+                AutoSize = false,
+                Dock = DockStyle.Fill,
+                Margin = new Padding(4, 0, 0, 0),
+                Font = new Font(FontFamily.GenericSansSerif, 7, FontStyle.Regular)
+            };
+            layout.Controls.Add(chkAnimate, 8, 1);
+            layout.SetColumnSpan(chkAnimate, 2);
+            toolTip.SetToolTip(chkAnimate, DmcAnimateTip);
+
+            animationTimer = new System.Windows.Forms.Timer { Interval = AnimationIntervalMs };
+            animationTimer.Tick += AnimationTimer_Tick;
+            chkAnimate.CheckedChanged += ChkAnimate_CheckedChanged;
 
             // Second row: 7 sprites (EAT1 through LOSE)
             for (int i = 0; i < 7; i++)
@@ -170,36 +242,384 @@ namespace OmnipetModuleEditor.Controls
         /// <param name="sprites">List of images to display.</param>
         public void SetSprites(List<Image> sprites)
         {
-            for (int i = 0; i < spriteBoxes.Count; i++)
-            {
-                spriteBoxes[i].Image = (sprites != null && i < sprites.Count) ? sprites[i] : null;
-            }
+            currentSprites = sprites;
+            animationPhase = 0;
+            ShowFrames();
+            mirroredNope?.Dispose(); // ShowFrames no longer shows it
+            mirroredNope = null;
 
-            // Set portrait image (frame 15)
-            if (sprites != null && sprites.Count > 15)
+            // Set portrait image (frame 15); a set of a device's own format has none (its 15 is another pose)
+            if (own == null && sprites != null && sprites.Count > 15)
             {
                 portraitBox.Image = sprites[15];
+            }
+            else if (own != null && own.HasPortrait)
+            {
+                portraitBox.Image = null;
+                ownPortrait.Image = FrameAt(own.FrameCount);
             }
             else
             {
                 portraitBox.Image = null;
             }
+
+            if (own != null)
+                UpdateOwnCaptions();
         }
 
         /// <summary>
-        /// Loads and displays the sprites for the current pet.
+        /// Loads and displays the sprites for the current pet: the Digimon
+        /// frames, or those of the module's own format (OwnFormat), or of the
+        /// Vital Bracelet card's set the game would draw (VbFormat).
         /// </summary>
         public void RefreshSprites()
         {
+            var card = CardSet();
+            if (card != null)
+            {
+                SetOwnFormat(card.CardFormat.Own);
+                SetSprites(SpriteUtils.ConvertSpritesToList(card.CardFrames, card.CardFormat.FrameCount));
+                return;
+            }
+            SetOwnFormat(OwnFormat.Of(CurrentModule?.NameFormat));
             if (CurrentPet != null && CurrentModule != null && !string.IsNullOrEmpty(ModulePath))
             {
-                var sprites = PetUtils.LoadPetSprites(ModulePath, CurrentModule, CurrentPet, 16); // Load 16 to include portrait
+                int frames = own != null ? own.FrameCount : 16; // 16 includes the portrait
+                var sprites = PetUtils.LoadPetSprites(ModulePath, CurrentModule, CurrentPet, frames);
                 SetSprites(sprites);
             }
             else
             {
                 SetSprites(null);
             }
+        }
+
+        /// <summary>The set the pet is drawn from when it is a Vital Bracelet
+        /// card's (`_vb`, `_vbegg`), else null.</summary>
+        private SpriteUtils.SpriteLoadResult CardSet()
+        {
+            if (CurrentPet == null || CurrentModule == null || string.IsNullOrEmpty(ModulePath))
+                return null;
+            string nameFormat = PetUtils.NameFormatOf(CurrentModule);
+            string primary = SpriteUtils.NormalizeFormat(CurrentModule.PrimarySpriteFormat);
+            string secondary = SpriteUtils.NormalizeFormat(CurrentModule.SecondarySpriteFormat);
+            // Where the set is, first: most modules' are no cards, and are read once
+            var found = SpriteUtils.FindSpriteLocation(CurrentPet.Name, ModulePath, nameFormat, primary, secondary);
+            if (VbFormat.Of(found.LoadedPath) == null)
+                return null;
+            var loaded = SpriteUtils.LoadSprites(CurrentPet.Name, ModulePath, nameFormat, 16, primary, secondary);
+            return loaded.CardFormat != null ? loaded : null;
+        }
+
+        /// <summary>
+        /// Shows the view of a device's own format (<paramref name="format"/>)
+        /// or, for null, the Digimon one, moving Import, Refresh and Animate
+        /// along. The Download button (the Digimon sprite database) stays with
+        /// the Digimon view.
+        /// </summary>
+        private void SetOwnFormat(OwnFormat format)
+        {
+            if (format != null)
+                EnsureOwnView(format);
+            if (ReferenceEquals(format, own))
+                return;
+            own = format;
+            bool isOwn = own != null;
+
+            SuspendLayout();
+            if (isOwn)
+            {
+                ownButtons.Controls.Add(btnImport, 0, 0);
+                ownButtons.Controls.Add(btnRefresh, 0, 1);
+                ownButtons.Controls.Add(chkAnimate, 0, 2);
+                ownButtons.SetColumnSpan(chkAnimate, 1);
+            }
+            else
+            {
+                dmcLayout.Controls.Add(btnImport, 9, 0);
+                dmcLayout.Controls.Add(chkAnimate, 8, 1);
+                dmcLayout.SetColumnSpan(chkAnimate, 2);
+                dmcLayout.Controls.Add(btnRefresh, 9, 2);
+            }
+            // The hidden view lets go of the last pet's frames.
+            foreach (var box in isOwn ? spriteBoxes : ownBoxes)
+                box.Image = null;
+            if (isOwn)
+                portraitBox.Image = null;
+            if (ownLayout != null)
+            {
+                bool portrait = isOwn && own.HasPortrait;
+                ownPortrait.Image = null;
+                ownPortrait.Visible = portrait;
+                ownLayout.ColumnStyles[1].Width = portrait ? OwnPortraitWidth : 0F;
+            }
+            dmcLayout.Visible = !isOwn;
+            if (ownLayout != null)
+                ownLayout.Visible = isOwn;
+            toolTip.SetToolTip(chkAnimate, isOwn ? own.AnimateTip : DmcAnimateTip);
+            ResumeLayout(true);
+            // Boxes just made are first laid out in the hidden view's size: again, or a
+            // scroll bar they no longer need stays
+            if (isOwn)
+            {
+                ownFrames.AutoScroll = false;
+                ownFrames.AutoScroll = true;
+            }
+        }
+
+        /// <summary>
+        /// Builds the view of a device's own format: a box a frame, in rows
+        /// that wrap to the panel's width (scrolling when they do not fit),
+        /// and a column for the buttons. Another format gets boxes of its own.
+        /// </summary>
+        private void EnsureOwnView(OwnFormat format)
+        {
+            if (ownLayout == null)
+                BuildOwnLayout();
+            if (!ReferenceEquals(ownBuilt, format))
+                BuildOwnBoxes(format);
+        }
+
+        private void BuildOwnLayout()
+        {
+            ownLayout = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                ColumnCount = 3,
+                RowCount = 1,
+                Visible = false
+            };
+            ownLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+            ownLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 0F)); // the portrait's, when there is one
+            ownLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 64F));
+            ownLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+
+            // Rows wrap short of the vertical scroll bar's width, so a narrow
+            // panel scrolls down only, never sideways too.
+            ownFrames = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                AutoScroll = true,
+                WrapContents = true,
+                Margin = new Padding(0),
+                Padding = new Padding(0, 0, SystemInformation.VerticalScrollBarWidth, 0)
+            };
+            ownCaptionFont = new Font(FontFamily.GenericSansSerif, 7, FontStyle.Regular);
+
+            ownButtons = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                ColumnCount = 1,
+                RowCount = 3,
+                Margin = new Padding(0)
+            };
+            ownButtons.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+            ownButtons.RowStyles.Add(new RowStyle(SizeType.Absolute, 52F));
+            ownButtons.RowStyles.Add(new RowStyle(SizeType.Absolute, 52F));
+            ownButtons.RowStyles.Add(new RowStyle(SizeType.Absolute, 20F));
+
+            ownLayout.Controls.Add(ownFrames, 0, 0);
+            ownPortrait = new PictureBox
+            {
+                Dock = DockStyle.Fill,
+                BackColor = Color.White,
+                BorderStyle = BorderStyle.FixedSingle,
+                SizeMode = PictureBoxSizeMode.Zoom,
+                Margin = new Padding(1, 0, 1, 2),
+                Cursor = Cursors.Hand,
+                Visible = false
+            };
+            ownPortrait.Click += PortraitBox_Click;
+            toolTip.SetToolTip(ownPortrait, "12 splash: the card's portrait (80 x 160), shown in a battle's special attack.\nClick to replace it.");
+
+            ownLayout.Controls.Add(ownPortrait, 1, 0);
+            ownLayout.Controls.Add(ownButtons, 2, 0);
+            Controls.Add(ownLayout);
+        }
+
+        /// <summary>A captioned box for each of <paramref name="format"/>'s
+        /// frames, in place of the last format's.</summary>
+        private void BuildOwnBoxes(OwnFormat format)
+        {
+            int boxWidth = format.MaxWidth + 2;     // the border around the frame
+            int boxHeight = format.MaxHeight + 2;
+            int cellWidth = boxWidth + 2;
+
+            ownFrames.SuspendLayout();
+            while (ownFrames.Controls.Count > 0)
+                ownFrames.Controls[0].Dispose();    // leaves the panel as it goes
+            ownBoxes.Clear();
+            ownCaptions.Clear();
+            for (int i = 0; i < format.FrameCount; i++)
+            {
+                var cell = new Panel
+                {
+                    Width = cellWidth,
+                    Height = boxHeight + OwnCaptionHeight,
+                    Margin = new Padding(1, 0, 1, 2)
+                };
+                var pb = new PictureBox
+                {
+                    Width = boxWidth,
+                    Height = boxHeight,
+                    Location = new Point((cellWidth - boxWidth) / 2, 0),
+                    BackColor = Color.White,
+                    BorderStyle = BorderStyle.FixedSingle,
+                    SizeMode = PictureBoxSizeMode.CenterImage // drawn 1:1 at its own width, never scaled
+                };
+                var caption = new Label
+                {
+                    Text = format.Label(i),
+                    TextAlign = ContentAlignment.TopCenter,
+                    AutoSize = false,
+                    Location = new Point(0, boxHeight),
+                    Size = new Size(cellWidth, OwnCaptionHeight),
+                    Font = ownCaptionFont
+                };
+                cell.Controls.Add(pb);
+                cell.Controls.Add(caption);
+                ownFrames.Controls.Add(cell);
+                ownBoxes.Add(pb);
+                ownCaptions.Add(caption);
+            }
+            ownPlay = Enumerable.Range(0, format.FrameCount).Select(format.PlayFrom).ToArray();
+            ownBuilt = format;
+            ownFrames.ResumeLayout(true);
+        }
+
+        /// <summary>
+        /// Greys the captions of the frames the set lacks and says what each
+        /// box shows: the frames its pose plays, or what the game shows in a
+        /// missing one's place (OwnFormat, the game's PetFormat.complete).
+        /// </summary>
+        private void UpdateOwnCaptions()
+        {
+            bool loaded = currentSprites != null;
+            int[] required = CurrentPet != null && CurrentPet.Stage == 0 ? own.RequiredEgg : own.Required;
+            for (int i = 0; i < ownCaptions.Count; i++)
+            {
+                string pose = own.PoseOf(i);
+                string tip;
+                bool has = FrameAt(i) != null;
+                if (!loaded || has)
+                    tip = $"{own.Label(i)}: plays {string.Join(", ", own.OrderOf(i))}";
+                else if (required.Contains(i))
+                    tip = $"{own.Label(i)}: missing, a required frame";
+                else if (own.StandIns != null)
+                    tip = $"{own.Label(i)}: missing, the game shows {own.Label(StandIn(i))}";
+                else if (own.Slots.First(s => s.Pose == pose).Frames.Any(f => FrameAt(f) != null))
+                    tip = $"{own.Label(i)}: missing, the game repeats the frames of the pose the set has";
+                else
+                    tip = $"{own.Label(i)}: missing, the game shows {own.Fallback[pose]}"
+                        + (own.Optional.Contains(pose) ? " (an optional pose)" : "");
+                ownCaptions[i].ForeColor = !loaded || has ? SystemColors.ControlText
+                    : required.Contains(i) ? Color.Firebrick : Color.Gray;
+                toolTip.SetToolTip(ownCaptions[i], tip);
+                toolTip.SetToolTip(ownBoxes[i], tip);
+            }
+        }
+
+        /// <summary>The frame shown for <paramref name="index"/>: itself, or
+        /// what stands in for it in a card's set that lacks it.</summary>
+        private int StandIn(int index)
+        {
+            for (int steps = 0; steps < own.FrameCount && FrameAt(index) == null
+                 && own.StandIns.TryGetValue(index, out int next); steps++)
+                index = next;
+            return index;
+        }
+
+        private Image FrameAt(int index)
+        {
+            return (currentSprites != null && index < currentSprites.Count) ? currentSprites[index] : null;
+        }
+
+        /// <summary>
+        /// Shows each box's own frame, or with Animate on the frame its animation
+        /// is at in the current phase.
+        /// </summary>
+        private void ShowFrames()
+        {
+            bool animate = chkAnimate.Checked;
+            if (own != null)
+            {
+                // Each box plays its pose's order from its own frame; the phase
+                // (AnimationPhases) is a whole number of every order's rounds.
+                for (int i = 0; i < ownBoxes.Count; i++)
+                {
+                    int[] frames = ownPlay[i];
+                    int shown = animate ? frames[animationPhase % frames.Length] : i;
+                    Image frame = FrameAt(shown);
+                    if (frame == null && animate && shown == own.StandInFrame)
+                        frame = FrameAt(1); // the `_kun` idle without its wobble frame
+                    if (frame == null && animate && own.StandIns != null && FrameAt(i) != null)
+                        frame = FrameAt(StandIn(shown)); // the pose's other frame, as the game has it
+                    if (!ReferenceEquals(ownBoxes[i].Image, frame))
+                        ownBoxes[i].Image = frame;
+                }
+                return;
+            }
+            for (int i = 0; i < spriteBoxes.Count; i++)
+            {
+                Image image;
+                if (!animate)
+                    image = FrameAt(i);
+                else if (i == NopeFrame)
+                    image = (animationPhase / 2) % 2 == 1 ? MirroredNope() : FrameAt(i);
+                else
+                {
+                    int[] frames = AnimationFrames[i];
+                    image = FrameAt(frames[animationPhase % frames.Length]);
+                }
+                if (!ReferenceEquals(spriteBoxes[i].Image, image))
+                    spriteBoxes[i].Image = image;
+            }
+        }
+
+        /// <summary>
+        /// NOPE drawn facing the other way, made once per pet.
+        /// </summary>
+        private Image MirroredNope()
+        {
+            if (mirroredNope == null)
+            {
+                var source = FrameAt(NopeFrame);
+                if (source == null)
+                    return null;
+                var copy = new Bitmap(source);
+                copy.RotateFlip(RotateFlipType.RotateNoneFlipX);
+                mirroredNope = copy;
+            }
+            return mirroredNope;
+        }
+
+        private void ChkAnimate_CheckedChanged(object sender, EventArgs e)
+        {
+            animationPhase = 0;
+            animationTimer.Enabled = chkAnimate.Checked;
+            ShowFrames();
+        }
+
+        private void AnimationTimer_Tick(object sender, EventArgs e)
+        {
+            if (!Visible)
+                return; // another tab is in front
+            animationPhase = (animationPhase + 1) % AnimationPhases;
+            ShowFrames();
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                animationTimer.Dispose();
+                toolTip.Dispose();
+                if (spriteBoxes.Count > NopeFrame && ReferenceEquals(spriteBoxes[NopeFrame].Image, mirroredNope))
+                    spriteBoxes[NopeFrame].Image = null;
+                mirroredNope?.Dispose();
+                mirroredNope = null;
+            }
+            base.Dispose(disposing);
         }
 
         #endregion
@@ -244,12 +664,25 @@ namespace OmnipetModuleEditor.Controls
                 return;
             }
 
-            // Use fixed name format instead of module.NameFormat
-            string zipName = SpriteUtils.GetSpriteName(CurrentPet.Name, SpriteUtils.DefaultNameFormat) + ".zip";
+            // The module's own name format ("$_dmc", or a device's own: OwnFormat)
+            string setName = SpriteUtils.GetSpriteName(CurrentPet.Name, PetUtils.NameFormatOf(CurrentModule));
+            string zipName = setName + ".zip";
 
             string downloads = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
             string downloadsFolder = Path.Combine(downloads, "Downloads");
             string zipPath = Path.Combine(downloadsFolder, zipName);
+
+            // A Vital Bracelet card's set (`_vb`, `_vbegg`) goes before a `_dmc`
+            // one, as in the HD library: only where the module draws HD
+            bool drawsHd = new[] { CurrentModule.PrimarySpriteFormat, CurrentModule.SecondarySpriteFormat }
+                .Any(f => SpriteUtils.NormalizeFormat(f) == "HD");
+            var cardSet = VbFormat.SetNames(setName, SpriteUtils.GetFolderForFormat("HD"))
+                .FirstOrDefault(s => drawsHd && s.Format != null && File.Exists(Path.Combine(downloadsFolder, s.Name + ".zip")));
+            if (cardSet.Format != null)
+            {
+                zipName = cardSet.Name + ".zip";
+                zipPath = Path.Combine(downloadsFolder, zipName);
+            }
 
             if (!File.Exists(zipPath))
             {
@@ -269,7 +702,7 @@ namespace OmnipetModuleEditor.Controls
                 return;
 
             // Determine which monsters folder to use based on primary sprite format
-            string primaryFormat = SpriteUtils.NormalizeFormat(CurrentModule?.PrimarySpriteFormat);
+            string primaryFormat = cardSet.Format != null ? "HD" : SpriteUtils.NormalizeFormat(CurrentModule?.PrimarySpriteFormat);
             string monstersFolder = SpriteUtils.GetFolderForFormat(primaryFormat);
             string targetFolder = Path.Combine(ModulePath, monstersFolder);
             
@@ -325,9 +758,10 @@ namespace OmnipetModuleEditor.Controls
                         // Find where the sprites are actually stored using the format-aware fallback logic
                         string primaryFormat = SpriteUtils.NormalizeFormat(CurrentModule?.PrimarySpriteFormat);
                         string secondaryFormat = SpriteUtils.NormalizeFormat(CurrentModule?.SecondarySpriteFormat);
-                        string spriteName = SpriteUtils.GetSpriteName(CurrentPet.Name, SpriteUtils.DefaultNameFormat);
+                        string nameFormat = PetUtils.NameFormatOf(CurrentModule);
+                        string spriteName = SpriteUtils.GetSpriteName(CurrentPet.Name, nameFormat);
 
-                        var locationResult = SpriteUtils.FindSpriteLocation(CurrentPet.Name, ModulePath, SpriteUtils.DefaultNameFormat, primaryFormat, secondaryFormat);
+                        var locationResult = SpriteUtils.FindSpriteLocation(CurrentPet.Name, ModulePath, nameFormat, primaryFormat, secondaryFormat);
                         string spriteLocation = locationResult.LoadedPath;
 
                         if (spriteLocation == null)
@@ -337,13 +771,23 @@ namespace OmnipetModuleEditor.Controls
                             return;
                         }
 
+                        if (VbFormat.Of(spriteLocation) != null && portraitImage.Size != new Size(80, 160))
+                        {
+                            MessageBox.Show("A Vital Bracelet card's portrait must be 80 x 160 pixels.",
+                                "Portrait size", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                            return;
+                        }
+
                         // Add portrait to the found location
                         bool success = AddPortraitToLocation(spriteLocation, openFileDialog.FileName);
 
                         if (success)
                         {
                             // Update the portrait box
-                            portraitBox.Image = portraitImage;
+                            if (own != null)
+                                ownPortrait.Image = portraitImage;
+                            else
+                                portraitBox.Image = portraitImage;
 
                             MessageBox.Show("Portrait added successfully!",
                                 "Success", MessageBoxButtons.OK, MessageBoxIcon.Information);
@@ -373,7 +817,7 @@ namespace OmnipetModuleEditor.Controls
                 if (Directory.Exists(location))
                 {
                     // It's a directory - just copy the file
-                    string destPath = Path.Combine(location, "15.png");
+                    string destPath = Path.Combine(location, VbFormat.PortraitFile(location));
                     File.Copy(portraitSourcePath, destPath, true);
                     return true;
                 }
@@ -404,14 +848,15 @@ namespace OmnipetModuleEditor.Controls
                 using (var zip = ZipFile.Open(tempZipPath, ZipArchiveMode.Update))
                 {
                     // Remove existing 15.png if it exists
-                    var existingEntry = zip.GetEntry("15.png");
+                    string portraitFile = VbFormat.PortraitFile(zipPath);
+                    var existingEntry = zip.GetEntry(portraitFile);
                     if (existingEntry != null)
                     {
                         existingEntry.Delete();
                     }
 
                     // Add new portrait
-                    zip.CreateEntryFromFile(portraitPath, "15.png");
+                    zip.CreateEntryFromFile(portraitPath, portraitFile);
                 }
 
                 // Replace original zip with modified version

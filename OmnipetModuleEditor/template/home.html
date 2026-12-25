@@ -81,6 +81,7 @@
                 <div class="module-info">
                     <h1>#MODULENAME</h1>
                     <p class="version">Version: #MODULEVERSION</p>
+                    #MODULEREQUIRESLINE
                     <p class="author">Author: #MODULEAUTHOR</p>
                     <p class="category">Category: #MODULECATEGORY</p>
                     <p class="description">#MODULEDESCRIPTION</p>
@@ -89,7 +90,7 @@
 
             <!-- Spoiler Warning -->
             <div class="spoiler-warning">
-                <div class="spoiler-icon">??</div>
+                <div class="spoiler-icon">&#9888;</div>
                 <div class="spoiler-content">
                     <h3>Spoiler Warning</h3>
                     <p>This documentation contains spoilers about module content including evolution requirements, enemy data, and item effects. Proceed with caution if you want to discover these elements naturally through gameplay.</p>
@@ -109,7 +110,7 @@
                         </li>
                         <li class="attribute-item">
                             <span class="attribute-label tooltip">Power Bonus Rule:
-                                <span class="tooltiptext">Where battle power above the species base comes from &mdash; full Strength Hearts paying a per-stage table, a flat amount per heart (to +16), the Digimon Mini's Strength bands (to +15), the level steps, the original Pendulum's effort stat, or Vital Bracelet stars.</span>
+                                <span class="tooltiptext">Where battle power above the species base comes from &mdash; full Strength Hearts paying a per-stage table, a flat amount per heart (to +16), the Digimon Mini's Strength bands (to +15), the Digimon Twin's Strength arrows (to +12), the level steps, the original Pendulum's effort stat, or Vital Bracelet stars.</span>
                             </span>
                             <span class="attribute-value">#MODULEPOWERBONUSRULE</span>
                         </li>
@@ -224,14 +225,14 @@
                     <h2>Battle Settings</h2>
                     <ul class="attribute-list">
                         <li class="attribute-item">
-                            <span class="attribute-label tooltip">Adventure Mode:
-                                <span class="tooltiptext">Enables or disables adventure mode gameplay features. Required to add the module's Adventure Mode to the Battle Menu.</span>
+                            <span class="attribute-label tooltip">Adventure:
+                                <span class="tooltiptext">Whether the module has an adventure: an adventure journey, listed in Battle &gt; Adventure.</span>
                             </span>
                             <span class="attribute-value #MODULEADVENTUREMODECLASS">#MODULEADVENTUREMODE</span>
                         </li>
                         <li class="attribute-item">
-                            <span class="attribute-label tooltip">Adventure Style:
-                                <span class="tooltiptext">The Adventure Style defines if the player can only move to the next battle or reset progress (like the DM20) or if the player can revisit any defeated area freely.</span>
+                            <span class="attribute-label tooltip">Journeys:
+                                <span class="tooltiptext">The module's journeys (adventure, event and special) and their types. The Journeys page lists their areas, rounds and pets.</span>
                             </span>
                             <span class="attribute-value #MODULEADVENTURESTYLECLASS">#MODULEADVENTURESTYLE</span>
                         </li>
@@ -276,6 +277,12 @@
                                 <span class="tooltiptext">Keeps the battle record (battles, wins, Event Communications) across an evolution instead of clearing it.</span>
                             </span>
                             <span class="attribute-value #MODULEBATTLEKEEPCOUNTSCLASS">#MODULEBATTLEKEEPCOUNTS</span>
+                        </li>
+                        <li class="attribute-item">
+                            <span class="attribute-label tooltip">PvP Defeat Tags:
+                                <span class="tooltiptext">A PvP win (Versus, DCom, online) counts the opponent's tags for Defeat Tag routes. No: only adventure battles do (the Mini Xros Wars' C Battle never grants a DigiXros).</span>
+                            </span>
+                            <span class="attribute-value #MODULEBATTLEPVPDEFEATTAGSCLASS">#MODULEBATTLEPVPDEFEATTAGS</span>
                         </li>
                         <li class="attribute-item">
                             <span class="attribute-label tooltip">Event Communication:
@@ -330,24 +337,6 @@
                                 <span class="tooltiptext">Percentage points added to the hit rate of the Digimon whose attribute has the advantage (Vaccine > Virus > Data > Vaccine) and taken from the other's, or added to Power where the module says so.</span>
                             </span>
                             <span class="attribute-value #MODULEBATTLEATTRIBUTEADVANTAGECLASS">#MODULEBATTLEATTRIBUTEADVANTAGE</span>
-                        </li>
-                        <li class="attribute-item">
-                            <span class="attribute-label tooltip">Global Hit Points:
-                                <span class="tooltiptext">When > 0, make the module ignore pets individual Health Points. It's also used to cap the possible damage taken. This attribute is mostly obsolete with the protocol battle system.</span>
-                            </span>
-                            <span class="attribute-value #MODULEBATTLEGLOBALHITPOINTSCLASS">#MODULEBATTLEGLOBALHITPOINTS</span>
-                        </li>
-                        <li class="attribute-item">
-                            <span class="attribute-label tooltip">Sequential Rounds:
-                                <span class="tooltiptext">Controls battle area progression mechanics. When enabled, battles progress through rounds sequentially rather than allowing random round selection.</span>
-                            </span>
-                            <span class="attribute-value #MODULEBATTLESEQUENTIALROUNDSCLASS">#MODULEBATTLESEQUENTIALROUNDS</span>
-                        </li>
-                        <li class="attribute-item">
-                            <span class="attribute-label tooltip">Enable Feeding:
-                                <span class="tooltiptext">This will allow the player to feed the pets after 3 battles (if area has exactly 5 rounds) or after 4 battles (if area has 6 or more rounds) following the DMX/PENZ pattern. Requires Battle Sequential Rounds to work.</span>
-                            </span>
-                            <span class="attribute-value #MODULEBATTLEENABLEFEEDINGCLASS">#MODULEBATTLEENABLEFEEDING</span>
                         </li>
                     </ul>
                 </div>
@@ -587,6 +576,18 @@
                             <span class="attribute-value #MODULEDEATHCAREMISTAKECLASS">#MODULEDEATHCAREMISTAKE</span>
                         </li>
                         <li class="attribute-item">
+                            <span class="attribute-label tooltip">Losses In Row:
+                                <span class="tooltiptext">Battles lost in a row in one form that kill, or that an At Death route takes instead (the Mini Xros Wars' release).</span>
+                            </span>
+                            <span class="attribute-value #MODULEDEATHLOSSESINROWCLASS">#MODULEDEATHLOSSESINROW</span>
+                        </li>
+                        <li class="attribute-item">
+                            <span class="attribute-label tooltip">Death Route Keeps Ailments:
+                                <span class="tooltiptext">A pet that takes an At Death route keeps its sickness or injury (the Mini Xros Wars' starter stays ill after the release).</span>
+                            </span>
+                            <span class="attribute-value #MODULEDEATHROUTEKEEPSAILMENTSCLASS">#MODULEDEATHROUTEKEEPSAILMENTS</span>
+                        </li>
+                        <li class="attribute-item">
                             <span class="attribute-label tooltip">Sick Timer:
                                 <span class="tooltiptext">Minutes a sickness (Dots) may go untreated, awake, before the pet dies.</span>
                             </span>
@@ -660,7 +661,7 @@
                         </li>
                         <li class="attribute-item">
                             <span class="attribute-label tooltip">Lifespan Rule:
-                                <span class="tooltiptext">How a pet's life ends: None (it lives on), Activity Time (a form that cannot evolve 2 hours after its evolution time goes near-death), Old Age (it dies Death by Old Age days into its life) or Age 5 (from 5 days old Hunger and poop come twice as fast, and 16 care mistakes in one form kill).</span>
+                                <span class="tooltiptext">How a pet's life ends: None (it lives on), Activity Time (a form that cannot evolve 2 hours after its evolution time goes near-death), Old Age (it dies Death by Old Age days into its life), Age 5 (from 5 days old Hunger and poop come twice as fast, and 16 care mistakes in one form kill), Evolution Window (from Stage IV or V a form evolves only when its evolution time comes, or fails for good) or Final Form Time (a form that cannot evolve while alive dies of old age its evolution time into the form).</span>
                             </span>
                             <span class="attribute-value #MODULELIFESPANRULECLASS">#MODULELIFESPANRULE</span>
                         </li>

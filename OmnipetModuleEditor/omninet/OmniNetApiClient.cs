@@ -6,6 +6,7 @@ using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using System.Threading.Tasks;
+using OmnipetModuleEditor.Utils;
 
 namespace OmnipetModuleEditor.OmniNet
 {
@@ -35,7 +36,19 @@ namespace OmnipetModuleEditor.OmniNet
             {
                 Timeout = TimeSpan.FromSeconds(_config.Settings.TimeoutSeconds)
             };
+
+            // Who is asking (Omnipet's plan-module-min-version.md, section 6):
+            // the game this editor writes for, on every request, so listings
+            // and downloads give it module versions it can read. A client
+            // that sends no version counts as Omnipet 1.0.
+            _httpClient.DefaultRequestHeaders.TryAddWithoutValidation(
+                "User-Agent", $"Omnipet/{GameVersion.EditorGameVersion} ({ClientPlatform})");
+            _httpClient.DefaultRequestHeaders.TryAddWithoutValidation("X-Omnipet-Version", GameVersion.EditorGameVersion);
+            _httpClient.DefaultRequestHeaders.TryAddWithoutValidation("X-Omnipet-Platform", ClientPlatform);
         }
+
+        /// <summary>The platform the editor names itself in the client headers.</summary>
+        public const string ClientPlatform = "module-editor";
 
         private string BaseUrl => _config.GetServerUrl();
 
@@ -252,12 +265,18 @@ namespace OmnipetModuleEditor.OmniNet
         /// <summary>
         /// Check if a module name is available or belongs to the user.
         /// </summary>
-        public async Task<ApiResponse<CheckModuleResponse>> CheckModuleAsync(string moduleName, string version, string secretKey)
+        public async Task<ApiResponse<CheckModuleResponse>> CheckModuleAsync(string moduleName, string version, string secretKey,
+            string minGameVersion = null, int? battleFormat = null)
         {
+            // min_game_version and battle_format: what the zip will declare
+            // and hold (left out when none), from which the server works out
+            // its floor; a server from before them ignores the fields.
             var request = new
             {
                 name = moduleName,
-                version = version
+                version = version,
+                min_game_version = string.IsNullOrWhiteSpace(minGameVersion) ? null : minGameVersion.Trim(),
+                battle_format = battleFormat
             };
             
             // Add authentication header
@@ -312,11 +331,14 @@ namespace OmnipetModuleEditor.OmniNet
                         }
                         else
                         {
-                            var error = JsonSerializer.Deserialize<ErrorResponse>(json);
+                            // The server's reason as given: a refusal such as
+                            // "This module uses journeys (battle.json format 2)
+                            // but asks for no game version..." is the author's
+                            // to read.
                             return new ApiResponse<PublishModuleResponse> 
                             { 
                                 Success = false, 
-                                ErrorMessage = error?.GetDetail() ?? "Failed to publish module" 
+                                ErrorMessage = ReadErrorMessage(json) ?? $"Failed to publish module (server returned {(int)response.StatusCode})" 
                             };
                         }
                     }
@@ -448,6 +470,58 @@ namespace OmnipetModuleEditor.OmniNet
                     ErrorMessage = ex.Message
                 };
             }
+        }
+
+        /// <summary>
+        /// The message of an error response: FastAPI's "detail" (a string, or
+        /// a validation list shown as its messages), else "error" or "message".
+        /// Null when the body has none.
+        /// </summary>
+        private static string ReadErrorMessage(string json)
+        {
+            if (string.IsNullOrWhiteSpace(json))
+                return null;
+            try
+            {
+                using (var doc = JsonDocument.Parse(json))
+                {
+                    var root = doc.RootElement;
+                    if (root.ValueKind != JsonValueKind.Object)
+                        return null;
+                    foreach (var name in new[] { "detail", "Detail", "error", "message" })
+                    {
+                        if (!root.TryGetProperty(name, out var value))
+                            continue;
+                        if (value.ValueKind == JsonValueKind.String)
+                            return value.GetString();
+                        if (value.ValueKind == JsonValueKind.Array)
+                        {
+                            var parts = new List<string>();
+                            foreach (var item in value.EnumerateArray())
+                            {
+                                if (item.ValueKind == JsonValueKind.Object && item.TryGetProperty("msg", out var msg)
+                                    && msg.ValueKind == JsonValueKind.String)
+                                    parts.Add(msg.GetString());
+                                else
+                                    parts.Add(item.ToString());
+                            }
+                            if (parts.Count > 0)
+                                return string.Join("; ", parts);
+                        }
+                        else if (value.ValueKind == JsonValueKind.Object)
+                        {
+                            if (value.TryGetProperty("message", out var inner) && inner.ValueKind == JsonValueKind.String)
+                                return inner.GetString();
+                            return value.GetRawText();
+                        }
+                    }
+                }
+            }
+            catch (JsonException)
+            {
+                // Not JSON (a proxy's page): the caller says what failed.
+            }
+            return null;
         }
 
         /// <summary>
@@ -771,6 +845,19 @@ namespace OmnipetModuleEditor.OmniNet
         public bool is_update { get; set; }
         public string existing_module_id { get; set; }
         public string module_id { get; set; } // Alternative field name used by API
+
+        // Omninet 1.1 (Omnipet's plan-module-min-version.md, section 6): the
+        // lowest game the module asks for, the lowest its content needs by
+        // the server's rules, and the version Omnipet 1.0 players keep (null:
+        // none). A server from before sends none of them: has_version_fields
+        // stays false and the dialog shows nothing more. Each is set, null
+        // included, when the response names it.
+        private string _minGameVersion, _serverFloor, _legacyVersion;
+        public string min_game_version { get => _minGameVersion; set { _minGameVersion = value; has_version_fields = true; } }
+        public string server_floor { get => _serverFloor; set { _serverFloor = value; has_version_fields = true; } }
+        public string legacy_version { get => _legacyVersion; set { _legacyVersion = value; has_version_fields = true; } }
+        [System.Text.Json.Serialization.JsonIgnore]
+        public bool has_version_fields { get; private set; }
         
         // Helper property to determine action
         public string action
@@ -842,6 +929,14 @@ namespace OmnipetModuleEditor.OmniNet
         public string owner_nickname { get; set; }
         public int download_count { get; set; }
         public string updated_at { get; set; }
+
+        // Omninet 1.1, to a client that sends its game version (this editor
+        // does). A server from before sends neither: every module compatible.
+        /// <summary>The lowest game the listed version runs on; null for any.</summary>
+        public string min_game_version { get; set; }
+        /// <summary>False: every version of it needs a newer game than this
+        /// editor writes for, and Omninet refuses the download.</summary>
+        public bool? compatible { get; set; }
     }
 
     /// <summary>Paginated wrapper returned by GET /api/v1/modules.</summary>

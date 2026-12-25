@@ -111,17 +111,19 @@ namespace OmnipetModuleEditor
         {
             this.Text = "Evolution EdiTor";
             this.Size = new Size(1200, 800);
+            FormFit.FitOnLoad(this);
 
-            // Top bar with controls
+            // Top bar with controls: a second line in a narrow window.
             var flowTop = new FlowLayoutPanel
             {
                 Dock = DockStyle.Top,
-                Height = 50,
+                MinimumSize = new Size(0, 50),
                 Padding = new Padding(8),
                 BackColor = SystemColors.Control,
                 FlowDirection = FlowDirection.LeftToRight,
-                AutoSize = false,
-                WrapContents = false
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                WrapContents = true
             };
 
             flowTop.Controls.Add(new Label
@@ -201,6 +203,8 @@ namespace OmnipetModuleEditor
                 BackColor = SystemColors.Control
             };
             panelTop.Controls.Add(flowTop);
+            // As tall as the bar: two lines when it wraps.
+            flowTop.SizeChanged += (s, e) => panelTop.Height = flowTop.Height;
 
             // Pet list panel (left)
             petListPanel = new PetListPanel
@@ -435,7 +439,7 @@ namespace OmnipetModuleEditor
             // Use new sprite loading system with format support
             string primary = module?.PrimarySpriteFormat ?? "Color";
             string secondary = module?.SecondarySpriteFormat ?? "HD";
-            var sprite = SpriteUtils.LoadSingleSprite(pet.Name, modulePath, PetUtils.FixedNameFormat, primary, secondary);
+            var sprite = SpriteUtils.LoadSingleSprite(pet.Name, modulePath, PetUtils.NameFormatOf(module), primary, secondary);
             pb.Image = sprite;
 
             itemPanel.Controls.Add(pb);
@@ -808,7 +812,7 @@ namespace OmnipetModuleEditor
             string primary = module?.PrimarySpriteFormat ?? "Color";
             string secondary = module?.SecondarySpriteFormat ?? "HD";
             Func<Pet, Image> spriteLoader = p => p == null ? null :
-                SpriteUtils.LoadSingleSprite(p.Name, modulePath, PetUtils.FixedNameFormat, primary, secondary);
+                SpriteUtils.LoadSingleSprite(p.Name, modulePath, PetUtils.NameFormatOf(module), primary, secondary);
 
             using (var form = new EvolutionOrderForm(
                 pet.Name,
@@ -925,7 +929,7 @@ namespace OmnipetModuleEditor
 
             EventHandler clickHandler = (s, e) =>
             {
-                using (var form = new EvolutionCriteriaForm(evo, this.items, this.pets, module?.Unlocks))
+                using (var form = new EvolutionCriteriaForm(evo, this.items, this.pets, module?.Unlocks, modulePath))
                 {
                     if (form.ShowDialog(this) == DialogResult.OK)
                         ReplaceCriteriaPanel(panel, CreateCriteriaPanel(evo));

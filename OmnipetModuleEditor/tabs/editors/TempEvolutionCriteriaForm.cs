@@ -1,4 +1,5 @@
 using OmnipetModuleEditor.Models;
+using OmnipetModuleEditor.Utils;
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -11,9 +12,11 @@ namespace OmnipetModuleEditor
 {
     /// <summary>
     /// Dialog for editing temporary (battle-only) evolution criteria:
-    /// Mode Change / Xros type, strength range, megahit, unlock, friend
-    /// pets, friend count, battle area and DP cost — plus, for Xros only, the
-    /// background and animation used by the in-game xros sequence.
+    /// Mode Change / Xros / Burst type, strength range, megahit, unlock, friend
+    /// pets, friend count, battle area and DP cost — plus, for Burst only, the
+    /// Air Signal range that gives it, for Xros only, the background and
+    /// animation used by the in-game xros sequence, and for every type the
+    /// song played over it.
     /// </summary>
     public class TempEvolutionCriteriaForm : Form
     {
@@ -53,6 +56,9 @@ namespace OmnipetModuleEditor
         private readonly NumericUpDown[] numBattleArea = new NumericUpDown[2];
         private NumericUpDown numXrosCost;
 
+        // Burst-only: the Air Signal result range (0-15) that gives the form
+        private readonly NumericUpDown[] numAirSignal = new NumericUpDown[2];
+
         // Xros-only configuration
         private ComboBox cmbBackground;
         private ComboBox cmbAnimation;
@@ -60,6 +66,10 @@ namespace OmnipetModuleEditor
             new Dictionary<string, Image>(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, Image> animationThumbs =
             new Dictionary<string, Image>(StringComparer.OrdinalIgnoreCase);
+
+        // Both types: a song, the module's own music/ or the game's assets/music/
+        private ComboBox cmbMusic;
+        private readonly EvolutionSongs.Library songs;
 
         private Button btnSave;
         private Button btnCancel;
@@ -79,6 +89,7 @@ namespace OmnipetModuleEditor
 
             LoadBackgroundThumbs();
             LoadAnimationThumbs();
+            songs = EvolutionSongs.Load(modulePath);
             InitializeComponent();
             LoadEvolution();
 
@@ -225,8 +236,9 @@ namespace OmnipetModuleEditor
         private void InitializeComponent()
         {
             this.Text = "Temporary Evolution Criteria";
-            this.Size = new Size(440, 540);
-            this.FormBorderStyle = FormBorderStyle.FixedDialog;
+            this.Size = new Size(440, 605);
+            // Resizable and no taller than the screen: the fields scroll.
+            FormFit.Sizable(this, new Size(440, 300));
             this.MaximizeBox = false;
             this.MinimizeBox = false;
             this.StartPosition = FormStartPosition.CenterParent;
@@ -273,9 +285,13 @@ namespace OmnipetModuleEditor
             // Type
             AddLabel("Type:");
             cmbType = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 130 };
-            cmbType.Items.AddRange(new object[] { TempEvolution.TYPE_MODE_CHANGE, TempEvolution.TYPE_XROS });
-            cmbType.SelectedIndexChanged += (s, e) => UpdateXrosFieldState();
-            AddControl(cmbType, "Mode Change or DigiXros. Both are battle-only forms: the pet wears it for the fight and reverts afterwards, so nothing should evolve into one and it needs no Special Key. The type decides how the form is presented and coloured.");
+            cmbType.Items.AddRange(TempEvolution.TYPES);
+            cmbType.SelectedIndexChanged += (s, e) =>
+            {
+                UpdateXrosFieldState();
+                UpdateBurstFieldState();
+            };
+            AddControl(cmbType, "Mode Change, DigiXros or Burst. Mode Change and DigiXros are offered in the pre-battle chooser. A Burst Evolution never is: the Digivice Burst's Air Signal minigame, offered before the battle (a block plays it in place of the charge), gives it, and the Air Signal's result picks the form by each Burst entry's Air Signal range. All are battle-only forms: the pet wears it for the fight and reverts afterwards, so nothing should evolve into one and it needs no Special Key. The type decides how the form is presented and coloured.");
 
             // Strength range (-1 = disabled, 999999 = infinite — same as normal criteria)
             AddLabel("Strength:");
@@ -381,6 +397,26 @@ namespace OmnipetModuleEditor
             numXrosCost = new NumericUpDown { Minimum = 0, Maximum = 999, Width = 70, Value = 0 };
             AddControl(numXrosCost, "DP the form costs. It is offered only to a pet holding that much DP, and taking it spends the DP as the battle starts; DP comes back as the module gives it (sleep, Protein). DMXW's DigiXros: humulos's \"Required DP\", 1 for Shoutmon X2 up to 7 for Shoutmon X7. 0 = free.");
 
+            // Burst-only: Air Signal result range (0-15; -1 = never)
+            AddLabel("Air Signal:");
+            var airPanel = new FlowLayoutPanel
+            {
+                FlowDirection = FlowDirection.LeftToRight,
+                AutoSize = true,
+                WrapContents = false
+            };
+            numAirSignal[0] = new NumericUpDown { Minimum = -1, Maximum = 15, Width = 70, Value = -1 };
+            numAirSignal[1] = new NumericUpDown { Minimum = -1, Maximum = 15, Width = 70, Value = -1 };
+            airPanel.Controls.Add(numAirSignal[0]);
+            airPanel.Controls.Add(new Label
+            {
+                Text = "to",
+                AutoSize = true,
+                Padding = new Padding(4, 6, 4, 0)
+            });
+            airPanel.Controls.Add(numAirSignal[1]);
+            AddControl(airPanel, "Burst only: the Air Signal results that give this form. The Digivice Burst's Air Signal minigame, offered before the battle (a block plays it in place of the charge), scores 0 to 15 blocks: 0-3 nothing, 4-8 Aura, 9-11 Burst Evolution 1, 12-14 Burst Evolution 2, 15 the F-Burst (the Full Burst form, in an Aura) (MegaSeadramon becomes Leviamon on a 9, Wikimon's \"Level 1\", and Boltmon on a 12, its \"Level 2\"). The first entry whose range holds the result wins. Leave both at -1 and the Air Signal never gives this form.");
+
             // Xros-only: Background (module backgrounds folder, no "_high" files)
             AddLabel("Background:");
             cmbBackground = MakeThumbCombo(backgroundThumbs);
@@ -390,6 +426,13 @@ namespace OmnipetModuleEditor
             AddLabel("Animation:");
             cmbAnimation = MakeThumbCombo(animationThumbs);
             AddControl(cmbAnimation, "Transformation animation played when the form is entered.");
+
+            // Music (both types): the module's song or the game's
+            AddLabel("Music:");
+            cmbMusic = EvolutionSongs.MakeCombo(songs, "(Device sounds)", 240);
+            AddControl(cmbMusic, "Song played over the transformation instead of the device's sounds (DMXW's DigiXros: We Are Xros Heart!). "
+                + "Songs: the module's own music/ folder first (marked \"this module\"), then the game's assets/music/"
+                + (songs.Found ? "." : ", which was not found beside the modules folder."));
 
             // Buttons
             btnSave = new Button { Text = "Save", Width = 80, DialogResult = DialogResult.OK };
@@ -412,7 +455,7 @@ namespace OmnipetModuleEditor
             buttonPanel.Controls.Add(btnPaste);
             buttonPanel.Controls.Add(btnCopy);
 
-            this.Controls.Add(layout);
+            this.Controls.Add(LayoutStandards.ScrollHost(layout));
             this.Controls.Add(buttonPanel);
             this.AcceptButton = btnSave;
             this.CancelButton = btnCancel;
@@ -445,15 +488,30 @@ namespace OmnipetModuleEditor
                 chkMegahit.Checked = false;
         }
 
+        /// <summary>
+        /// The Air Signal range only applies to Burst evolutions — keep it
+        /// at -1 and disabled for the other types (saved as null).
+        /// </summary>
+        private void UpdateBurstFieldState()
+        {
+            bool isBurst = cmbType.SelectedItem?.ToString() == TempEvolution.TYPE_BURST;
+            numAirSignal[0].Enabled = isBurst;
+            numAirSignal[1].Enabled = isBurst;
+            if (!isBurst)
+                SetRange(numAirSignal, null);
+        }
+
         // =====================================================================
         // Load / Save
         // =====================================================================
 
+        /// <summary>Shows a [min, max] range, each end clamped to its box's own
+        /// limits (999999 for most, 15 for the Air Signal); null shows -1.</summary>
         private static void SetRange(NumericUpDown[] pair, int[] range)
         {
             bool set = range != null && range.Length >= 2;
-            pair[0].Value = set ? Math.Max(-1, Math.Min(999999, range[0])) : -1;
-            pair[1].Value = set ? Math.Max(-1, Math.Min(999999, range[1])) : -1;
+            pair[0].Value = set ? Math.Max(pair[0].Minimum, Math.Min(pair[0].Maximum, range[0])) : -1;
+            pair[1].Value = set ? Math.Max(pair[1].Minimum, Math.Min(pair[1].Maximum, range[1])) : -1;
         }
 
         private static int[] GetRange(NumericUpDown[] pair)
@@ -485,8 +543,10 @@ namespace OmnipetModuleEditor
 
         private void LoadEvolution()
         {
-            cmbType.SelectedItem = evolution.Type == TempEvolution.TYPE_XROS
-                ? TempEvolution.TYPE_XROS
+            // A legacy Burst class ("Burst 1", "Full Burst"...) reads as Burst.
+            string type = TempEvolution.NormalizeType(evolution.Type);
+            cmbType.SelectedItem = Array.IndexOf(TempEvolution.TYPES, type) >= 0
+                ? type
                 : TempEvolution.TYPE_MODE_CHANGE;
 
             if (evolution.Strength != null && evolution.Strength.Length >= 2)
@@ -511,10 +571,13 @@ namespace OmnipetModuleEditor
             SetRange(numFriendCount, evolution.FriendCount);
             SetRange(numBattleArea, evolution.BattleArea);
             SetCost(evolution.XrosCost);
+            SetRange(numAirSignal, evolution.AirSignal);
 
             SelectComboValue(cmbBackground, evolution.Background);
             SelectComboValue(cmbAnimation, evolution.Animation);
+            EvolutionSongs.Select(cmbMusic, evolution.Music);
             UpdateXrosFieldState();
+            UpdateBurstFieldState();
         }
 
         private void SaveEvolution()
@@ -534,12 +597,16 @@ namespace OmnipetModuleEditor
             evolution.FriendCount = GetRange(numFriendCount);
             evolution.BattleArea = GetRange(numBattleArea);
             evolution.XrosCost = GetCost();
+            evolution.AirSignal = evolution.Type == TempEvolution.TYPE_BURST
+                ? GetRange(numAirSignal)
+                : null;
 
             bool isXros = evolution.Type == TempEvolution.TYPE_XROS;
             string bg = cmbBackground.SelectedItem?.ToString();
             string anim = cmbAnimation.SelectedItem?.ToString();
             evolution.Background = (isXros && !string.IsNullOrEmpty(bg)) ? bg : null;
             evolution.Animation = (isXros && !string.IsNullOrEmpty(anim)) ? anim : null;
+            evolution.Music = EvolutionSongs.SelectedKey(cmbMusic);
         }
 
         // =====================================================================
@@ -560,11 +627,15 @@ namespace OmnipetModuleEditor
             copy.FriendCount = GetRange(numFriendCount);
             copy.BattleArea = GetRange(numBattleArea);
             copy.XrosCost = GetCost();
+            copy.AirSignal = copy.Type == TempEvolution.TYPE_BURST
+                ? GetRange(numAirSignal)
+                : null;
             bool isXros = copy.Type == TempEvolution.TYPE_XROS;
             string bg = cmbBackground.SelectedItem?.ToString();
             string anim = cmbAnimation.SelectedItem?.ToString();
             copy.Background = (isXros && !string.IsNullOrEmpty(bg)) ? bg : null;
             copy.Animation = (isXros && !string.IsNullOrEmpty(anim)) ? anim : null;
+            copy.Music = EvolutionSongs.SelectedKey(cmbMusic);
             return copy;
         }
 
@@ -594,8 +665,9 @@ namespace OmnipetModuleEditor
                     text.Substring(ClipboardPrefix.Length));
                 if (pasted == null) return;
 
-                cmbType.SelectedItem = pasted.Type == TempEvolution.TYPE_XROS
-                    ? TempEvolution.TYPE_XROS
+                string type = TempEvolution.NormalizeType(pasted.Type);
+                cmbType.SelectedItem = Array.IndexOf(TempEvolution.TYPES, type) >= 0
+                    ? type
                     : TempEvolution.TYPE_MODE_CHANGE;
                 if (pasted.Strength != null && pasted.Strength.Length >= 2)
                 {
@@ -614,9 +686,12 @@ namespace OmnipetModuleEditor
                 SetRange(numFriendCount, pasted.FriendCount);
                 SetRange(numBattleArea, pasted.BattleArea);
                 SetCost(pasted.XrosCost);
+                SetRange(numAirSignal, pasted.AirSignal);
                 SelectComboValue(cmbBackground, pasted.Background);
                 SelectComboValue(cmbAnimation, pasted.Animation);
+                EvolutionSongs.Select(cmbMusic, pasted.Music);
                 UpdateXrosFieldState();
+                UpdateBurstFieldState();
             }
             catch (Exception ex)
             {

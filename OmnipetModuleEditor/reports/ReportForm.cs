@@ -1,6 +1,7 @@
 using System;
 using System.Drawing;
 using System.Windows.Forms;
+using OmnipetModuleEditor.Utils;
 
 namespace OmnipetModuleEditor.Reports
 {
@@ -14,6 +15,7 @@ namespace OmnipetModuleEditor.Reports
         {
             this.Text = "Module Report";
             this.Size = new Size(800, 600);
+            FormFit.FitOnLoad(this);
             this.StartPosition = FormStartPosition.CenterParent;
             this.MinimizeBox = false;
             this.MaximizeBox = true;

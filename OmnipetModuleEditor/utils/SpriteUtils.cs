@@ -13,7 +13,29 @@ namespace OmnipetModuleEditor.Utils
     /// </summary>
     public static class SpriteUtils
     {
+        /// <summary>Every Digimon module's sprite name format, and the one a
+        /// module without name_format uses.</summary>
         public const string DefaultNameFormat = "$_dmc";
+
+        /// <summary>The name formats the Module tab offers: the Digimon frame
+        /// set (frames 0-15) and the devices' own formats (OwnFormat: the
+        /// DinoKun's 32 frames, the Tamagotchis' 22).</summary>
+        public static readonly string[] NameFormats =
+            new[] { DefaultNameFormat }.Concat(OwnFormat.All.Select(f => f.NameFormat)).ToArray();
+
+        /// <summary>The module's name format, or the default when it has none.</summary>
+        public static string NameFormatOrDefault(string nameFormat)
+        {
+            return string.IsNullOrEmpty(nameFormat) ? DefaultNameFormat : nameFormat;
+        }
+
+        /// <summary>Whether a module's sets are `_dmc` ones, the only sheets
+        /// the Digimon Database holds (the game's sprite sync skips the others:
+        /// sprite_sync_service._module_formats).</summary>
+        public static bool IsDmcFormat(string nameFormat)
+        {
+            return NameFormatOrDefault(nameFormat).EndsWith("_dmc", StringComparison.Ordinal);
+        }
 
         /// <summary>
         /// Maps a sprite format name to its folder name.
@@ -40,6 +62,11 @@ namespace OmnipetModuleEditor.Utils
             public string LoadedFormat { get; set; }
             /// <summary>The full path (directory or zip) from which sprites were loaded, or null.</summary>
             public string LoadedPath { get; set; }
+            /// <summary>The Vital Bracelet card format of the set found (Sprites is
+            /// then its `_dmc` view), or null.</summary>
+            public VbFormat CardFormat { get; set; }
+            /// <summary>The frames as a card's set numbers them, or null.</summary>
+            public Dictionary<string, Image> CardFrames { get; set; }
 
             public bool HasSprites => Sprites.Count > 0;
         }
@@ -125,34 +152,38 @@ namespace OmnipetModuleEditor.Utils
         /// </summary>
         private static SpriteLoadResult TryLoadFromFolder(string spriteName, string modulePath, string gameRoot, string folder, int maxFrames)
         {
-            // Module directory
-            var dir = Path.Combine(modulePath, folder, spriteName);
-            var sprites = LoadSpritesFromDirectory(dir, maxFrames);
-            if (sprites.Count > 0)
-                return new SpriteLoadResult { Sprites = sprites, LoadedPath = dir };
-
-            // Module zip
-            var zip = Path.Combine(modulePath, folder, $"{spriteName}.zip");
-            sprites = LoadSpritesFromZip(zip, maxFrames);
-            if (sprites.Count > 0)
-                return new SpriteLoadResult { Sprites = sprites, LoadedPath = zip };
-
-            // Assets directory
-            if (!string.IsNullOrEmpty(gameRoot))
+            foreach (var (path, format) in SetPlaces(spriteName, modulePath, gameRoot, folder))
             {
-                dir = Path.Combine(gameRoot, "assets", folder, spriteName);
-                sprites = LoadSpritesFromDirectory(dir, maxFrames);
+                // A `_vb` set is read whole (or its first frame), then shown as `_dmc` frames
+                int frames = format == null || maxFrames <= 1 ? maxFrames : format.FrameCount;
+                var sprites = path.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)
+                    ? LoadSpritesFromZip(path, frames)
+                    : LoadSpritesFromDirectory(path, frames);
+                var cardFrames = format != null ? sprites : null;
+                if (format != null)
+                    sprites = format.ToDmc(sprites, maxFrames);
                 if (sprites.Count > 0)
-                    return new SpriteLoadResult { Sprites = sprites, LoadedPath = dir };
-
-                // Assets zip
-                zip = Path.Combine(gameRoot, "assets", folder, $"{spriteName}.zip");
-                sprites = LoadSpritesFromZip(zip, maxFrames);
-                if (sprites.Count > 0)
-                    return new SpriteLoadResult { Sprites = sprites, LoadedPath = zip };
+                    return new SpriteLoadResult { Sprites = sprites, LoadedPath = path, CardFormat = format, CardFrames = cardFrames };
             }
-
             return new SpriteLoadResult();
+        }
+
+        /// <summary>
+        /// Where a set may be, in the game's order: the module's folder, then
+        /// the shared one; in each the names VbFormat.SetNames gives, as a
+        /// directory, then as a zip.
+        /// </summary>
+        private static IEnumerable<(string Path, VbFormat Format)> SetPlaces(string spriteName, string modulePath, string gameRoot, string folder)
+        {
+            var roots = new List<string> { Path.Combine(modulePath, folder) };
+            if (!string.IsNullOrEmpty(gameRoot))
+                roots.Add(Path.Combine(gameRoot, "assets", folder));
+            foreach (var root in roots)
+                foreach (var (name, format) in VbFormat.SetNames(spriteName, folder))
+                {
+                    yield return (Path.Combine(root, name), format);
+                    yield return (Path.Combine(root, name + ".zip"), format);
+                }
         }
 
         /// <summary>
@@ -180,23 +211,96 @@ namespace OmnipetModuleEditor.Utils
             return new SpriteLoadResult();
         }
 
+        /// <summary>
+        /// Every format's set for a pet: for each of Color, Dot and HD, where
+        /// the loader would read that format's set (module dir, module zip,
+        /// assets dir, assets zip), when there is one.
+        /// </summary>
+        public static List<(string Format, string Path)> FindSpriteSets(string petName, string modulePath, string nameFormat)
+        {
+            var sets = new List<(string, string)>();
+            if (string.IsNullOrEmpty(petName) || string.IsNullOrEmpty(modulePath))
+                return sets;
+
+            var spriteName = GetSpriteName(petName, nameFormat);
+            var gameRoot = Directory.GetParent(modulePath)?.Parent?.FullName;
+            foreach (var format in AllFormats)
+            {
+                var path = FindFirstExistingPath(spriteName, modulePath, gameRoot, GetFolderForFormat(format));
+                if (path != null)
+                    sets.Add((format, path));
+            }
+            return sets;
+        }
+
+        /// <summary>
+        /// The PNG frames of a set (a directory or a zip), by file name without
+        /// extension ("0", "13", "0R"...), with each frame's size read from its
+        /// PNG header (0 x 0 when unreadable). Nothing is decoded.
+        /// </summary>
+        public static List<(string Name, int Width, int Height)> ListSetFrames(string location)
+        {
+            var frames = new List<(string, int, int)>();
+            try
+            {
+                if (Directory.Exists(location))
+                {
+                    foreach (var file in Directory.GetFiles(location, "*.png"))
+                    {
+                        using (var fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read))
+                        {
+                            var size = ReadPngSize(fs);
+                            frames.Add((Path.GetFileNameWithoutExtension(file), size.Width, size.Height));
+                        }
+                    }
+                }
+                else if (File.Exists(location))
+                {
+                    using (var zip = new ZipArchive(File.OpenRead(location), ZipArchiveMode.Read))
+                    {
+                        foreach (var entry in zip.Entries)
+                        {
+                            if (!entry.Name.EndsWith(".png", StringComparison.OrdinalIgnoreCase)) continue;
+                            using (var s = entry.Open())
+                            {
+                                var size = ReadPngSize(s);
+                                frames.Add((Path.GetFileNameWithoutExtension(entry.Name), size.Width, size.Height));
+                            }
+                        }
+                    }
+                }
+            }
+            catch { }
+            return frames;
+        }
+
+        /// <summary>A PNG's width and height from its IHDR chunk (bytes 16-23).</summary>
+        private static Size ReadPngSize(Stream stream)
+        {
+            var header = new byte[24];
+            int read = 0;
+            while (read < header.Length)
+            {
+                int n = stream.Read(header, read, header.Length - read);
+                if (n <= 0) break;
+                read += n;
+            }
+            if (read < header.Length || header[1] != (byte)'P' || header[2] != (byte)'N' || header[3] != (byte)'G')
+                return Size.Empty;
+            int w = (header[16] << 24) | (header[17] << 16) | (header[18] << 8) | header[19];
+            int h = (header[20] << 24) | (header[21] << 16) | (header[22] << 8) | header[23];
+            return new Size(w, h);
+        }
+
         private static string FindFirstExistingPath(string spriteName, string modulePath, string gameRoot, string folder)
         {
-            var dir = Path.Combine(modulePath, folder, spriteName);
-            if (Directory.Exists(dir) && Directory.GetFiles(dir, "*.png").Length > 0) return dir;
-
-            var zip = Path.Combine(modulePath, folder, $"{spriteName}.zip");
-            if (File.Exists(zip)) return zip;
-
-            if (!string.IsNullOrEmpty(gameRoot))
+            foreach (var (path, _) in SetPlaces(spriteName, modulePath, gameRoot, folder))
             {
-                dir = Path.Combine(gameRoot, "assets", folder, spriteName);
-                if (Directory.Exists(dir) && Directory.GetFiles(dir, "*.png").Length > 0) return dir;
-
-                zip = Path.Combine(gameRoot, "assets", folder, $"{spriteName}.zip");
-                if (File.Exists(zip)) return zip;
+                if (path.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)
+                    ? File.Exists(path)
+                    : Directory.Exists(path) && Directory.GetFiles(path, "*.png").Length > 0)
+                    return path;
             }
-
             return null;
         }
 
@@ -215,6 +319,24 @@ namespace OmnipetModuleEditor.Utils
         {
             var sprites = LoadSprites(petName, modulePath, nameFormat, 1, primaryFormat, secondaryFormat).Sprites;
             return sprites.ContainsKey("0") ? sprites["0"] : null;
+        }
+
+        /// <summary>
+        /// The sprite as a size x size thumbnail. A square frame is scaled to
+        /// fill it; a wider one (a `_kun` frame up to 57 x 48) keeps its
+        /// proportions, centred, never squeezed into the square.
+        /// </summary>
+        public static Bitmap Thumbnail(Image sprite, int size)
+        {
+            if (sprite.Width == sprite.Height)
+                return new Bitmap(sprite, size, size);
+            var thumb = new Bitmap(size, size);
+            float scale = Math.Min((float)size / sprite.Width, (float)size / sprite.Height);
+            int w = Math.Max(1, (int)Math.Round(sprite.Width * scale));
+            int h = Math.Max(1, (int)Math.Round(sprite.Height * scale));
+            using (var g = Graphics.FromImage(thumb))
+                g.DrawImage(sprite, (size - w) / 2, (size - h) / 2, w, h);
+            return thumb;
         }
 
         /// <summary>

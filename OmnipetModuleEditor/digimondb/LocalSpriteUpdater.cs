@@ -34,6 +34,8 @@ namespace OmnipetModuleEditor.DigimonSync
                 { "HD",    ("hd",    "monsters_hidef") },
             };
 
+        private const string VbFmt = "vb";
+
         private readonly string _modulePath;
         private readonly string _nameFormat;
         private readonly DigimonDb _db;
@@ -52,7 +54,12 @@ namespace OmnipetModuleEditor.DigimonSync
             {
                 var norm = SpriteUtils.NormalizeFormat(f);
                 if (FormatMap.TryGetValue(norm, out var pair) && !_formats.Contains(pair))
+                {
                     _formats.Add(pair);
+                    // The second HD sheet: a Vital Bracelet card's own frames (VbFormat)
+                    if (pair.Fmt == "hd")
+                        _formats.Add((VbFmt, pair.Folder));
+                }
             }
 
             // assets live two levels above the module folder: <root>/modules/<MODULE> -> <root>/assets
@@ -66,6 +73,10 @@ namespace OmnipetModuleEditor.DigimonSync
                 return "Could not locate the assets folder for this module.";
             if (_formats.Count == 0)
                 return "The module has no sprite formats configured.";
+            // The Database holds `_dmc` sheets only: never write one under a
+            // `_kun` (or any other) set name. The game's sync skips them too.
+            if (!SpriteUtils.IsDmcFormat(_nameFormat))
+                return $"The Digimon Database has only $_dmc sprite sheets; this module's sets are {_nameFormat}: nothing to update.";
 
             var names = GatherNames();
             int total = names.Count;
@@ -102,7 +113,7 @@ namespace OmnipetModuleEditor.DigimonSync
                         continue;   // server has no global sheet for this digimon + format
 
                     var localFile = Path.Combine(_assetsDir, folder,
-                        SpriteUtils.GetSpriteName(name, _nameFormat) + ".zip");
+                        SpriteUtils.GetSpriteName(name, fmt == VbFmt ? "$" + VbFormat.Pet.Suffix : _nameFormat) + ".zip");
 
                     string localHash = null;
                     if (File.Exists(localFile))
@@ -153,6 +164,15 @@ namespace OmnipetModuleEditor.DigimonSync
 
             Collect("monster.json", "monster");
             Collect("battle.json", "enemies");
+            // Format 2: the journeys' round pets.
+            try
+            {
+                foreach (var journey in OmnipetModuleEditor.Utils.JourneyData.Load(_modulePath, null).File.Journeys)
+                    foreach (var pet in journey.Areas.SelectMany(a => a.Rounds).SelectMany(r => r.Pets))
+                        if (!string.IsNullOrWhiteSpace(pet.Name) && seen.Add(pet.Name))
+                            names.Add(pet.Name);
+            }
+            catch { /* unreadable battle.json -> no names from it */ }
             return names;
         }
 

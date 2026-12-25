@@ -67,7 +67,7 @@ namespace OmnipetModuleEditor.Tabs
                 Padding = new Padding(8),
                 BackColor = SystemColors.Control
             };
-            mainLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 320));
+            mainLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 330)); // the list's four buttons in one row
             mainLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 70F));
 
             petListPanel = new PetListPanel();
@@ -149,6 +149,19 @@ namespace OmnipetModuleEditor.Tabs
                 spritePanel.CurrentModule = updatedModule;
                 spritePanel.RefreshSprites();
             }
+        }
+
+        /// <summary>
+        /// Adds pets made elsewhere (the Battle tab's 1.0 conversion: enemies
+        /// monster.json lacked); saving writes them.
+        /// </summary>
+        public void AddPets(IEnumerable<Pet> added)
+        {
+            var list = (added ?? Enumerable.Empty<Pet>()).Where(p => p != null).ToList();
+            if (pets == null || list.Count == 0)
+                return;
+            pets.AddRange(list);
+            PopulatePetPanel();
         }
 
         /// <summary>
@@ -434,6 +447,9 @@ namespace OmnipetModuleEditor.Tabs
         public void PasteClipboard() => BtnPaste_Click(this, EventArgs.Empty);
 
         /// <summary>Edit menu: open the evolutions editor for this module's pets.</summary>
+        /// <summary>The pets as they stand, saved or not (Edit Journey's list).</summary>
+        public List<Pet> Pets => pets;
+
         public void OpenEvolutionsEditor()
         {
             var dlg = new EvolutionsEditorForm(pets, modulePath, module);
@@ -546,6 +562,11 @@ namespace OmnipetModuleEditor.Tabs
         /// </summary>
         private async Task ImportModuleSpritesAsync(string digimonId, string sourceModule, string petName)
         {
+            // The Database's sheets are `_dmc` ones: a `_kun` module (the
+            // DinoKun's 32 frames) takes none, rather than a `_dmc` sheet
+            // under a `_kun` name.
+            if (!SpriteUtils.IsDmcFormat(module?.NameFormat))
+                return;
             var formats = new[]
             {
                 ("color", "monsters"),
@@ -655,14 +676,16 @@ namespace OmnipetModuleEditor.Tabs
                     RowCount = 3,
                     BackColor = SystemColors.ControlLight
                 };
-                leftLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 30F));
+                leftLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
                 leftLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
-                leftLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 40F));
+                leftLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
                 // Search bar
                 var searchPanel = new FlowLayoutPanel
                 {
                     Dock = DockStyle.Fill,
+                    AutoSize = true,
+                    AutoSizeMode = AutoSizeMode.GrowAndShrink,
                     FlowDirection = FlowDirection.LeftToRight,
                     Padding = new Padding(2, 2, 2, 0),
                     WrapContents = false
@@ -676,29 +699,18 @@ namespace OmnipetModuleEditor.Tabs
 
                 PanelPetList = new Panel
                 {
+                    Name = "PanelPetList",
                     Dock = DockStyle.Fill,
                     AutoScroll = true,
                     BackColor = Color.White
                 };
                 leftLayout.Controls.Add(PanelPetList, 0, 1);
 
-                var panelButtons = new FlowLayoutPanel
-                {
-                    Dock = DockStyle.Fill,
-                    FlowDirection = FlowDirection.LeftToRight,
-                    Padding = new Padding(4),
-                    AutoSize = false,
-                    AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                    WrapContents = false
-                };
-
-                BtnAdd = new Button { Text = "Add", Width = 70, Margin = new Padding(0, 0, 4, 0) };
-                BtnRemove = new Button { Text = "Remove", Width = 70, Margin = new Padding(0, 0, 4, 0) };
-                BtnCopy = new Button { Text = "Copy", Width = 70, Margin = new Padding(0, 0, 4, 0) };
-                BtnPaste = new Button { Text = "Paste", Width = 70, Margin = new Padding(0, 0, 4, 0) };
-
-                panelButtons.Controls.AddRange(new Control[] { BtnAdd, BtnRemove, BtnCopy, BtnPaste });
-                leftLayout.Controls.Add(panelButtons, 0, 2);
+                BtnAdd = new Button { Text = "Add" };
+                BtnRemove = new Button { Text = "Remove" };
+                BtnCopy = new Button { Text = "Copy" };
+                BtnPaste = new Button { Text = "Paste" };
+                leftLayout.Controls.Add(LayoutStandards.ListButtonRow(PanelPetList, BtnAdd, BtnRemove, BtnCopy, BtnPaste), 0, 2);
 
                 this.Controls.Add(leftLayout);
             }
@@ -749,11 +761,17 @@ namespace OmnipetModuleEditor.Tabs
             public NumericUpDown NumTime;
             public NumericUpDown NumPoopTimer;
             public NumericUpDown NumEnergy;
+            public NumericUpDown NumBurstPoints;
             public NumericUpDown NumMinWeight;
             public NumericUpDown NumEvolWeight;
             public NumericUpDown NumStomach;
             public NumericUpDown NumHungerLoss;
             public NumericUpDown NumStrengthLoss;
+            public NumericUpDown NumThirstLoss;
+            public NumericUpDown NumHappinessLoss;
+            public NumericUpDown NumDisciplineDrops;
+            public NumericUpDown NumDisciplineStart;
+            public NumericUpDown NumSicknessTime;
             public NumericUpDown NumHealDoses;
             public NumericUpDown NumPower;
             public NumericUpDown NumRpm;
@@ -874,11 +892,18 @@ namespace OmnipetModuleEditor.Tabs
                 NumTime.Value = Math.Max(NumTime.Minimum, pet.Time);
                 NumPoopTimer.Value = Math.Max(NumPoopTimer.Minimum, pet.PoopTimer);
                 NumEnergy.Value = Math.Max(NumEnergy.Minimum, pet.Energy);
+                NumBurstPoints.Value = Math.Max(NumBurstPoints.Minimum,
+                    Math.Min(NumBurstPoints.Maximum, pet.BurstPoints));
                 NumMinWeight.Value = Math.Max(NumMinWeight.Minimum, pet.MinWeight);
                 NumEvolWeight.Value = Math.Max(NumEvolWeight.Minimum, pet.EvolWeight);
                 NumStomach.Value = Math.Max(NumStomach.Minimum, pet.Stomach);
                 NumHungerLoss.Value = Math.Max(NumHungerLoss.Minimum, pet.HungerLoss);
                 NumStrengthLoss.Value = Math.Max(NumStrengthLoss.Minimum, pet.StrengthLoss);
+                NumThirstLoss.Value = Math.Max(NumThirstLoss.Minimum, Math.Min(NumThirstLoss.Maximum, pet.ThirstLoss));
+                NumHappinessLoss.Value = Math.Max(NumHappinessLoss.Minimum, Math.Min(NumHappinessLoss.Maximum, pet.HappinessLoss));
+                NumDisciplineDrops.Value = Math.Max(NumDisciplineDrops.Minimum, Math.Min(NumDisciplineDrops.Maximum, pet.DisciplineDrops));
+                NumDisciplineStart.Value = Math.Max(NumDisciplineStart.Minimum, Math.Min(NumDisciplineStart.Maximum, pet.DisciplineStart ?? -1));
+                NumSicknessTime.Value = Math.Max(NumSicknessTime.Minimum, Math.Min(NumSicknessTime.Maximum, pet.SicknessTime));
                 NumHealDoses.Value = Math.Max(NumHealDoses.Minimum, Math.Min(NumHealDoses.Maximum, pet.HealDoses));
                 NumPower.Value = Math.Max(NumPower.Minimum, pet.Power);
                 NumRpm.Value = Math.Max(NumRpm.Minimum,
@@ -959,11 +984,20 @@ namespace OmnipetModuleEditor.Tabs
                 pet.Time = (int)NumTime.Value;
                 pet.PoopTimer = (int)NumPoopTimer.Value;
                 pet.Energy = (int)NumEnergy.Value;
+                // 0 is "no BP" and stays out of the file.
+                pet.BurstPoints = (int)NumBurstPoints.Value;
                 pet.MinWeight = (int)NumMinWeight.Value;
                 pet.EvolWeight = (int)NumEvolWeight.Value;
                 pet.Stomach = (int)NumStomach.Value;
                 pet.HungerLoss = (int)NumHungerLoss.Value;
                 pet.StrengthLoss = (int)NumStrengthLoss.Value;
+                // 0 is "never drains" and stays out of the file.
+                pet.ThirstLoss = (int)NumThirstLoss.Value;
+                pet.HappinessLoss = (int)NumHappinessLoss.Value;
+                // So do 0 drops and 0 minutes, and a start of -1 ("keeps its own").
+                pet.DisciplineDrops = (int)NumDisciplineDrops.Value;
+                pet.DisciplineStart = NumDisciplineStart.Value < 0 ? (int?)null : (int)NumDisciplineStart.Value;
+                pet.SicknessTime = (int)NumSicknessTime.Value;
                 pet.HealDoses = (int)NumHealDoses.Value;
                 pet.Power = (int)NumPower.Value;
                 pet.Rpm = (int)NumRpm.Value;
@@ -1025,17 +1059,18 @@ namespace OmnipetModuleEditor.Tabs
                 };
                 rightLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
 
+                // Scrolled by a host panel (LayoutStandards.ScrollHost), not by
+                // itself. Label columns fit the 110 px labels, field columns
+                // the 200 px fields and their margins.
                 var fieldsPanel = new TableLayoutPanel
                 {
-                    Dock = DockStyle.Fill,
                     ColumnCount = 4,
-                    Padding = new Padding(0, 8, 0, 0),
-                    AutoScroll = true
+                    Padding = new Padding(0, 8, 0, 0)
                 };
-                fieldsPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 80F));
-                fieldsPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 200F));
-                fieldsPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 120F));
-                fieldsPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 200F));
+                fieldsPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 114F));
+                fieldsPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 208F));
+                fieldsPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 114F));
+                fieldsPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 208F));
 
                 int row = 0, col = 0;
                 void AddField(string label, Control control, string tip = null)
@@ -1111,6 +1146,9 @@ namespace OmnipetModuleEditor.Tabs
                 NumEncounterOpponentGroup = new NumericUpDown { Minimum = -1, Maximum = 99, Value = -1 };
                 TxtEncounterChances = new TextBox();
                 NumEnergy = new NumericUpDown { Minimum = 0, Value = 0 };
+                // 0 is "no BP"; the Digivice Burst's figure is 200, and the
+                // ceiling is loose so another device can be recorded.
+                NumBurstPoints = new NumericUpDown { Minimum = 0, Value = 0, Maximum = 999 };
                 TxtSleeps = new MaskedTextBox { Mask = "00:00" };
                 CmbAtkMain = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList };
                 CmbAtkAlt = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList };
@@ -1140,6 +1178,11 @@ namespace OmnipetModuleEditor.Tabs
                         NumStomach.Value = 0;
                 };
                 NumStrengthLoss = new NumericUpDown { Minimum = 0, Value = 4, Maximum = 99999 };
+                NumThirstLoss = new NumericUpDown { Minimum = 0, Value = 0, Maximum = 99999 };
+                NumHappinessLoss = new NumericUpDown { Minimum = 0, Value = 0, Maximum = 99999 };
+                NumDisciplineDrops = new NumericUpDown { Minimum = 0, Value = 0, Maximum = 999 };
+                NumDisciplineStart = new NumericUpDown { Minimum = -1, Value = -1, Maximum = 100 };
+                NumSicknessTime = new NumericUpDown { Minimum = 0, Value = 0, Maximum = 99999 };
                 NumMinWeight = new NumericUpDown { Minimum = 0, Value = 5 };
                 NumEvolWeight = new NumericUpDown { Minimum = 0, Value = 0, Maximum = 99 };
                 NumPoopTimer = new NumericUpDown { Minimum = 0, Value = 3, Maximum = 99999 };
@@ -1174,6 +1217,8 @@ namespace OmnipetModuleEditor.Tabs
                     "The gameplay line this pet belongs to: which evolutions and unlocks apply. This is not the hardware revision - that is device_version on the Devices tab, and it is what battle protocols and connection requirements key off.");
                 AddField("Energy:", NumEnergy,
                     "Maximum DP. DP is spent on battles and training and refilled by Protein.");
+                AddField("Burst Points:", NumBurstPoints,
+                    "The Digivice Burst’s Burst Points (BP) maximum. Every Digimon that can Burst Evolve has 200, shown on its Status page as a ten-segment meter (\"190/200\"). The Air Signal minigame spends BP in battle and the Air Signal training earns it back. Leave at 0 for a Digimon with no BP: it gets no Air Signal and nothing is shown on Status.");
                 AddField("Attribute:", CmbAttribute,
                     "Battle attribute advantage: Vaccine beats Virus beats Data beats Vaccine. Free neither gains nor suffers. The module’s Battle Attribute Advantage is added to the hit rate, or to Power with \"as Power\".");
                 AddField("DigiSoul:", CmbDigisoul,
@@ -1212,6 +1257,16 @@ namespace OmnipetModuleEditor.Tabs
                     "How many hunger hearts the pet has. Feeding past full counts as overfeeding. Eggs cannot eat, so a stage-0 pet is set to 0 automatically.");
                 AddField("Strength Loss:", NumStrengthLoss,
                     "Minutes between losing one strength heart. HIGHER is slower. Does not tick while the pet sleeps.");
+                // A pair, so the fields below keep their columns.
+                AddField("Thirst Loss:", NumThirstLoss,
+                    "Minutes one point of Thirst lasts in this form, awake (0: it never drains). HIGHER is slower. Only where the module\u2019s Visible Stats names Thirst; its top, call and death times are on the Module tab (Care & Death).");
+                AddField("Happiness Loss:", NumHappinessLoss,
+                    "Minutes one point of Happiness lasts in this form, awake (0: it never drains). HIGHER is slower. Only where the module\u2019s Visible Stats names Happiness; its top, call and death times are on the Module tab (Care & Death).");
+                // Another pair: how often it misbehaves, and the Discipline it begins with.
+                AddField("Discipline Drops:", NumDisciplineDrops,
+                    "Points of Hunger, Strength, Thirst and Happiness this form loses between two thoughts of misbehaving (0: it never does). At each one, the lower its Discipline the likelier it misbehaves: it calls with nothing wrong and refuses its meal and to train until it is scolded (the Care scene\u2019s SCOLD). Only where the module\u2019s Visible Stats names Discipline; the call\u2019s minutes and the scolding\u2019s step are on the Module tab (Care & Death). The original Tamagotchi.");
+                AddField("Discipline Start:", NumDisciplineStart,
+                    "The Discipline, in percent, this form begins with. -1: it keeps what it had. The original Tamagotchi\u2019s young forms each begin with their own.");
                 AddField("Min Weight:", NumMinWeight,
                     "The lightest this pet can get. Eggs belong at 0 - a 99 here is usually the importer\u2019s default rather than a rule, except on DMH, where every pet is 99 because the device ignores weight.");
                 AddField("Poop Timer:", NumPoopTimer,
@@ -1222,6 +1277,8 @@ namespace OmnipetModuleEditor.Tabs
                     "How many condition hearts this pet has - the care meter, filled by good care and drained by care mistakes. Evolution routes can require a range of it.");
                 AddField("Heal Doses:", NumHealDoses,
                     "Doses of medicine needed to cure a sickness or an injury. 0: this form cannot fall sick or be injured.");
+                AddField("Sickness Time:", NumSicknessTime,
+                    "Awake minutes this form stays well: then it falls sick by itself, and again as long after each cure (0: never). With Death Max Sicknesses (Module tab, Care & Death) it sets how long a last form can live. The original Tamagotchi.");
                 AddField("Jogress Available:", ChkJogress,
                     "Stored in the module but NOT read by the game - it gates nothing. Whether a pet can jogress is decided entirely by the jogress routes on its Evolutions.");
                 AddField("Availability:", CmbAvailability,
@@ -1270,9 +1327,7 @@ namespace OmnipetModuleEditor.Tabs
                         LoadPet(currentPet);
                 };
 
-                fieldsPanel.Dock = DockStyle.Fill;
-                fieldsPanel.AutoScroll = true;
-                rightLayout.Controls.Add(fieldsPanel, 0, 0);
+                rightLayout.Controls.Add(LayoutStandards.ScrollHost(fieldsPanel), 0, 0);
 
                 this.Controls.Add(rightLayout);
 

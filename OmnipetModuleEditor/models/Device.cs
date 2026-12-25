@@ -37,6 +37,13 @@ namespace OmnipetModuleEditor.Models
 
         [JsonPropertyName("eggs")]
         public List<DeviceEgg> Eggs { get; set; } = new List<DeviceEgg>();
+
+        /// <summary>The journeys (battle.json ids) its pets belong to: they
+        /// meet the round pets of their own device_version there. Null, and
+        /// left out of the file, for every journey of the module.</summary>
+        [JsonPropertyName("journeys")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public List<string> Journeys { get; set; }
     }
 
     /// <summary>Egg associated with a device. Name + module version identify it.</summary>

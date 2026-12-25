@@ -30,12 +30,18 @@ namespace OmnipetModuleEditor.Tabs
         private NumericUpDown numAmount;
         private NumericUpDown numBoostTime;
         private NumericUpDown numWeightGain;
+        private ComboBox cmbDietGroup;
         private NumericUpDown numProtocolValue;
         private NumericUpDown numAttackSprite;
         private ComboBox cmbDigisoul;
         private ComboBox cmbCurrency;
         private CheckBox chkReusable;
+        private CheckBox chkPermanent;
+        private CheckBox chkNeverRefused;
+        private CheckBox chkCountsOnReceive;
+        private CheckBox chkExpiresAtMidnight;
         private TextBox txtTarget;
+        private ComboBox cmbJourney;
         private NumericUpDown numMinStage;
         private NumericUpDown numMaxStage;
         private DataGridView dgvExtraEffects;
@@ -73,9 +79,16 @@ namespace OmnipetModuleEditor.Tabs
             this.VisibleChanged += (s, e) =>
             {
                 if (Visible && !string.IsNullOrEmpty(modulePath))
+                {
                     PopulateCurrencies();
+                    PopulateJourneys(JourneysProvider?.Invoke());
+                }
             };
         }
+
+        /// <summary>The Battle tab's journeys, saved or not: an encounter
+        /// item may name one. Without it the tab reads battle.json.</summary>
+        public Func<IEnumerable<JourneyRef>> JourneysProvider { get; set; }
 
         /// <summary>The Shop/Currencies tab's currency names, saved or not:
         /// a currency effect pays in one of them.</summary>
@@ -94,6 +107,7 @@ namespace OmnipetModuleEditor.Tabs
             PopulateCurrencies();
             LoadItemsFromJson();
             PopulateItemList();
+            PopulateJourneys(null);
         }
 
         #region Layout and UI Initialization
@@ -129,7 +143,7 @@ namespace OmnipetModuleEditor.Tabs
                 BackColor = SystemColors.ControlLight
             };
             leftPanel.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
-            leftPanel.RowStyles.Add(new RowStyle(SizeType.Absolute, 40F));
+            leftPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
             lstItems = new ListBox
             {
@@ -139,22 +153,11 @@ namespace OmnipetModuleEditor.Tabs
             lstItems.SelectedIndexChanged += LstItems_SelectedIndexChanged;
             leftPanel.Controls.Add(lstItems, 0, 0);
 
-            var buttonPanel = new FlowLayoutPanel
-            {
-                Dock = DockStyle.Fill,
-                FlowDirection = FlowDirection.LeftToRight,
-                Padding = new Padding(4),
-                AutoSize = false,
-                AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                WrapContents = false
-            };
-            btnAdd = new Button { Text = "Add", Width = 70, Margin = new Padding(0, 0, 4, 0) };
-            btnRemove = new Button { Text = "Remove", Width = 70, Margin = new Padding(0, 0, 4, 0) };
+            btnAdd = new Button { Text = "Add" };
+            btnRemove = new Button { Text = "Remove" };
             btnAdd.Click += BtnAdd_Click;
             btnRemove.Click += BtnRemove_Click;
-            buttonPanel.Controls.Add(btnAdd);
-            buttonPanel.Controls.Add(btnRemove);
-            leftPanel.Controls.Add(buttonPanel, 0, 1);
+            leftPanel.Controls.Add(LayoutStandards.ListButtonRow(lstItems, btnAdd, btnRemove), 0, 1);
 
             mainLayout.Controls.Add(leftPanel, 0, 0);
 
@@ -163,7 +166,7 @@ namespace OmnipetModuleEditor.Tabs
             {
                 Dock = DockStyle.Top,
                 ColumnCount = 2,
-                RowCount = 19, // WeightGain, ProtocolValue, AttackSprite, Digisoul, Currency, Reusable, Target, MinStage, MaxStage, then Extra Effects
+                RowCount = 26, // WeightGain, DietGroup, ProtocolValue, AttackSprite, Digisoul, Currency, Reusable, Permanent, NeverRefused, CountsOnReceive, ExpiresAtMidnight, Target, Journey, MinStage, MaxStage, then Extra Effects
                 Padding = new Padding(16, 8, 8, 8),
                 AutoSize = true
             };
@@ -212,6 +215,12 @@ namespace OmnipetModuleEditor.Tabs
             numWeightGain = new NumericUpDown { Dock = DockStyle.Left, Minimum = -99, Maximum = 99, Width = 80, Value = 0 };
             rightPanel.Controls.Add(numWeightGain, 1, row++);
 
+            // A colour chip with its number (utils/DietGroups.cs), or None.
+            rightPanel.Controls.Add(new Label { Text = "Diet Group:", TextAlign = ContentAlignment.MiddleRight, Dock = DockStyle.Fill }, 0, row);
+            cmbDietGroup = DietGroups.MakePicker("None", 80);
+            cmbDietGroup.Dock = DockStyle.Left;
+            rightPanel.Controls.Add(cmbDietGroup, 1, row++);
+
             rightPanel.Controls.Add(new Label { Text = "Protocol Value:", TextAlign = ContentAlignment.MiddleRight, Dock = DockStyle.Fill }, 0, row);
             numProtocolValue = new NumericUpDown { Dock = DockStyle.Left, Minimum = 0, Maximum = 255, Width = 80, Value = 0 };
             rightPanel.Controls.Add(numProtocolValue, 1, row++);
@@ -236,9 +245,29 @@ namespace OmnipetModuleEditor.Tabs
             chkReusable = new CheckBox { Dock = DockStyle.Left, Text = "Not used up" };
             rightPanel.Controls.Add(chkReusable, 1, row++);
 
+            rightPanel.Controls.Add(new Label { Text = "Permanent:", TextAlign = ContentAlignment.MiddleRight, Dock = DockStyle.Fill }, 0, row);
+            chkPermanent = new CheckBox { Dock = DockStyle.Left, AutoSize = true, Text = "Always in the inventory, no count" };
+            rightPanel.Controls.Add(chkPermanent, 1, row++);
+
+            rightPanel.Controls.Add(new Label { Text = "Never Refused:", TextAlign = ContentAlignment.MiddleRight, Dock = DockStyle.Fill }, 0, row);
+            chkNeverRefused = new CheckBox { Dock = DockStyle.Left, AutoSize = true, Text = "Eaten even when the meter is full" };
+            rightPanel.Controls.Add(chkNeverRefused, 1, row++);
+
+            rightPanel.Controls.Add(new Label { Text = "On Receive:", TextAlign = ContentAlignment.MiddleRight, Dock = DockStyle.Fill }, 0, row);
+            chkCountsOnReceive = new CheckBox { Dock = DockStyle.Left, AutoSize = true, Text = "Counts as used when an Event Communication gives it" };
+            rightPanel.Controls.Add(chkCountsOnReceive, 1, row++);
+
+            rightPanel.Controls.Add(new Label { Text = "Expires:", TextAlign = ContentAlignment.MiddleRight, Dock = DockStyle.Fill }, 0, row);
+            chkExpiresAtMidnight = new CheckBox { Dock = DockStyle.Left, AutoSize = true, Text = "Leaves the inventory at midnight" };
+            rightPanel.Controls.Add(chkExpiresAtMidnight, 1, row++);
+
             rightPanel.Controls.Add(new Label { Text = "Target:", TextAlign = ContentAlignment.MiddleRight, Dock = DockStyle.Fill }, 0, row);
             txtTarget = new TextBox { Dock = DockStyle.Fill };
             rightPanel.Controls.Add(txtTarget, 1, row++);
+
+            rightPanel.Controls.Add(new Label { Text = "Journey:", TextAlign = ContentAlignment.MiddleRight, Dock = DockStyle.Fill }, 0, row);
+            cmbJourney = new ComboBox { Dock = DockStyle.Left, Width = 260, DropDownStyle = ComboBoxStyle.DropDownList };
+            rightPanel.Controls.Add(cmbJourney, 1, row++);
 
             rightPanel.Controls.Add(new Label { Text = "Min Stage:", TextAlign = ContentAlignment.MiddleRight, Dock = DockStyle.Fill }, 0, row);
             numMinStage = new NumericUpDown { Dock = DockStyle.Left, Minimum = 0, Maximum = 9, Width = 80, Value = 0 };
@@ -338,26 +367,41 @@ namespace OmnipetModuleEditor.Tabs
                 "Which sprite in the module\u2019s item folder represents this item.");
             Tip(cmbEffect,
                 "What using the item does.  status_change alters a stat directly.  status_boost stores a timed battle effect.  component consumes several copies to craft the Component Item instead of being used on a pet.  " +
-                "The Digivice iC’s: cure heals the Status ailment (sick, injury, or empty for either); bedding sleeps the pet Amount minutes, heals it and forgives one care mistake; accessory is worn on the Status place (head, face, aura) until used again; closeup brings the Digimon up to the screen; evolve turns the pet into Target; random_evolve into one of the next-stage forms its own routes lead to; encounter starts the battle.json special encounter named Target.  " +
+                "The Digivice iC’s: cure heals the Status ailment (sick, injury, or empty for either); bedding sleeps the pet Amount minutes, heals it and forgives one care mistake; accessory is worn on the Status place (head, face, aura) until used again; closeup brings the Digimon up to the screen; evolve turns the pet into Target; random_evolve into a random next-stage form that no item is needed for (a form some route reaches); devolve (the iC’s Level Reverse) takes the pet back a stage to a random such form; encounter fights the pet named Target in a special or event journey.  " +
                 "The Vital Bracelet BE’s: multiplier multiplies the pet’s gains of Status (pp the trophies training earns, vp the Vital Values a Card battle wins; bp, ap and hp have no trained stat in Omnipet yet) by Amount for Boost Time minutes, one such item running at a time; training_limit adds Amount minutes to the Limit timer, which Omnipet does not have yet, so the game refuses it.  " +
+                "The Digimon Twin\u2019s: timer_evolve runs the evolution check now; on a lost % roll the Digimon can never evolve normally again, and with no route met the item is refused and kept. It uses no Status or Amount.  " +
                 "Anything else is treated as feeding.");
             Tip(chkReusable,
                 "Using the item does not use it up: the Digivice iC’s Meat and medicines, its C’mon Switch, and accessories, which are put on and taken off again.");
+            Tip(chkPermanent,
+                "Always in the inventory while the module is installed, without a count, and never used up, as the game\u2019s Food and Vitamin: a device\u2019s own foods (the DinoKun\u2019s). No shop or reward needs to hand it out.");
+            Tip(chkNeverRefused,
+                "The pet eats it even when the meter it fills (Hunger, Strength, Thirst, Happiness) is full, and gains its weight all the same. The original Tamagotchi\u2019s snack. Off: a full pet refuses it.");
+            Tip(chkCountsOnReceive,
+                "The item counts as used the moment an Event Communication gives it, its count outlives an evolution, and it is not offered in the Armor / Item menu. The Digimon Twin\u2019s Bomb.");
+            Tip(chkExpiresAtMidnight,
+                "Every one the player holds leaves the inventory at the first check of a new day, so it cannot be hoarded. The Digimon Twin\u2019s special foods.");
             Tip(txtTarget,
-                "For evolve: the Digimon the pet becomes, by name, on the pet’s own version.  For encounter: the name of the battle.json special encounter the item starts.  Empty otherwise; a ticket with no such encounter is refused and kept.");
+                "For evolve: the Digimon the pet becomes, by name, on the pet’s own version.  For encounter: the pet the item fights, by name: the first special or event round holding it (in Journey, when set).  Empty otherwise; a ticket with no such round is refused and kept.");
+            Tip(cmbJourney,
+                "For encounter: the special or event journey (Battle tab) to look for Target in. (any): the first special or event round holding it.");
             Tip(numMinStage,
                 "The lowest stage that can take the item, 0 for any.  The Digivice iC’s hidden-Ultimate items work from Child (3), its Aura on Ultimates (6).");
             Tip(numMaxStage,
                 "The highest stage that can take the item, 0 for no limit.  Digimon World’s evolution items work only one stage below their Digimon: Min Stage and Max Stage the same.");            Tip(cmbComponentItem,
                 "For a component effect only: the item crafted when the player spends Amount copies of this one.");
             Tip(cmbStatus,
-                "Which stat the effect applies to. \"hunger\" and \"strength\" are the feeding stats and are handled as food; any other status is a direct status change or a battle boost.");
+                "Which stat the effect applies to. \"hunger\" and \"strength\" are the feeding stats and are handled as food; any other status is a direct status change or a battle boost. " +
+                "\"thirst\" and \"happiness\" fill those need meters and are eaten like a food too; a pet whose module\u2019s Visible Stats does not name the meter refuses the item. " +
+                "For status_change, \"bp\" changes the Digivice Burst’s Burst Points within the form’s maximum (the Burst’s BP-MAX: +999 fills them); a form without BP takes nothing.");
             Tip(numAmount,
                 "How much the effect is worth - the size of the stat change or boost. For a component item it is instead how many copies are consumed per craft.");
             Tip(numBoostTime,
                 "How long the effect lasts. status_boost (a battle item): how many countdowns - one after the area’s boss, or after each battle without sequential rounds, or after each round where battle items are used every round; 0 is not permanent: it ends at the first countdown, as 1 does. multiplier (a Vital Bracelet BE item): minutes; 0 ends at once.");
             Tip(numWeightGain,
                 "Weight the pet puts on (or, negative, loses) when it takes this item, whatever the effect. It never drops below the Digimon’s minimum weight, so -99 takes it to its minimum.");
+            Tip(cmbDietGroup,
+                "The diet group the item counts in: one of eight numbered colours, the same in every module, or None. Each pet that takes the item eats one meal of its group, counted for its form and for its life; an evolution route can ask for a group’s least share of those meals (Diet on the Care tab of its criteria). The standard Food counts as the Module tab’s Standard Food Diet Group.  The DinoKun’s line goes by what it eats.");
             Tip(cmbCurrency,
                 "For a currency effect: the currency the item pays, Amount of it. The list is the Shop/Currencies tab’s.");
             Tip(dgvExtraEffects,
@@ -442,6 +486,19 @@ namespace OmnipetModuleEditor.Tabs
 
             colExtraCurrency.Items.Clear();
             colExtraCurrency.Items.AddRange(names.ToArray());
+        }
+
+        /// <summary>The Journey combo: (any), the module's special and event
+        /// journeys, and the ids items name that none of them has.</summary>
+        private void PopulateJourneys(IEnumerable<JourneyRef> journeys)
+        {
+            var list = (journeys ?? JourneyData.LoadRefs(modulePath, module)).ToList();
+            string current = JourneyData.SelectedKey(cmbJourney);
+            JourneyData.FillJourneyCombo(cmbJourney, list, "(any)",
+                j => j.Type == Journey.Special || j.Type == Journey.EventType, current);
+            foreach (var id in (items ?? new List<Item>()).Select(i => i.Journey).Where(id => !string.IsNullOrEmpty(id)).Distinct())
+                if (!cmbJourney.Items.Cast<object>().Any(o => (o as JourneyData.Choice)?.Key == id))
+                    cmbJourney.Items.Add(new JourneyData.Choice { Key = id, Text = id + " (not a special or event journey)" });
         }
 
         /// <summary>
@@ -551,12 +608,18 @@ namespace OmnipetModuleEditor.Tabs
             numAmount.Value = Math.Max(numAmount.Minimum, Math.Min(numAmount.Maximum, item.Amount));
             numBoostTime.Value = Math.Max(numBoostTime.Minimum, Math.Min(numBoostTime.Maximum, item.BoostTime));
             numWeightGain.Value = Math.Max(numWeightGain.Minimum, Math.Min(numWeightGain.Maximum, item.WeightGain));
+            DietGroups.Select(cmbDietGroup, item.DietGroup);
             numProtocolValue.Value = Math.Max(numProtocolValue.Minimum, Math.Min(numProtocolValue.Maximum, item.ProtocolValue));
             numAttackSprite.Value = Math.Max(numAttackSprite.Minimum, Math.Min(numAttackSprite.Maximum, item.AttackSprite));
             cmbDigisoul.SelectedItem = Array.IndexOf(Item.DigisoulValues, item.Digisoul ?? "") >= 0 ? (item.Digisoul ?? "") : "";
             cmbCurrency.SelectedItem = cmbCurrency.Items.Contains(item.Currency ?? "") ? (item.Currency ?? "") : "";
             chkReusable.Checked = item.Reusable;
+            chkPermanent.Checked = item.Permanent;
+            chkNeverRefused.Checked = item.NeverRefused;
+            chkCountsOnReceive.Checked = item.CountsOnReceive;
+            chkExpiresAtMidnight.Checked = item.ExpiresAtMidnight;
             txtTarget.Text = item.Target ?? "";
+            JourneyData.SelectJourney(cmbJourney, item.Journey);
             numMinStage.Value = Math.Max(numMinStage.Minimum, Math.Min(numMinStage.Maximum, item.MinStage));
             numMaxStage.Value = Math.Max(numMaxStage.Minimum, Math.Min(numMaxStage.Maximum, item.MaxStage));
             LoadExtraEffects(item.ExtraEffects);
@@ -580,12 +643,18 @@ namespace OmnipetModuleEditor.Tabs
             numAmount.Value = 1;
             numBoostTime.Value = 0;
             numWeightGain.Value = 0;
+            DietGroups.Select(cmbDietGroup, 0);
             numProtocolValue.Value = 0;
             numAttackSprite.Value = 0;
             cmbDigisoul.SelectedIndex = 0;
             cmbCurrency.SelectedIndex = 0;
             chkReusable.Checked = false;
+            chkPermanent.Checked = false;
+            chkNeverRefused.Checked = false;
+            chkCountsOnReceive.Checked = false;
+            chkExpiresAtMidnight.Checked = false;
             txtTarget.Text = "";
+            JourneyData.SelectJourney(cmbJourney, "");
             numMinStage.Value = 0;
             numMaxStage.Value = 0;
             dgvExtraEffects.Rows.Clear();
@@ -772,6 +841,7 @@ namespace OmnipetModuleEditor.Tabs
             item.Amount = (int)numAmount.Value;
             item.BoostTime = (int)numBoostTime.Value;
             item.WeightGain = (int)numWeightGain.Value;
+            item.DietGroup = DietGroups.Selected(cmbDietGroup);
             item.ProtocolValue = (int)numProtocolValue.Value;
             item.AttackSprite = (int)numAttackSprite.Value;
             item.Digisoul = cmbDigisoul.SelectedItem?.ToString() ?? "";
@@ -786,8 +856,14 @@ namespace OmnipetModuleEditor.Tabs
             item.ExtraEffects = extraEffects == null && item.ExtraEffects != null && item.ExtraEffects.Count == 0
                 ? item.ExtraEffects : extraEffects;
             item.Reusable = chkReusable.Checked;
+            item.Permanent = chkPermanent.Checked;
+            item.NeverRefused = chkNeverRefused.Checked;
+            item.CountsOnReceive = chkCountsOnReceive.Checked;
+            item.ExpiresAtMidnight = chkExpiresAtMidnight.Checked;
             var target = txtTarget.Text.Trim();
             item.Target = target == "" ? null : target;
+            var journey = JourneyData.SelectedKey(cmbJourney);
+            item.Journey = journey == "" ? null : journey;
             item.MinStage = (int)numMinStage.Value;
             item.MaxStage = (int)numMaxStage.Value;
         }

@@ -15,9 +15,18 @@ namespace OmnipetModuleEditor.Utils
     public static class PetUtils
     {
         /// <summary>
-        /// Fixed name format for all modules - no longer configurable
+        /// The Digimon modules' name format, the default (SpriteUtils.DefaultNameFormat).
+        /// A module's own may also be "$_kun" or "$_chi" (OwnFormat): load sprites with
+        /// NameFormatOf(module), not with this.
         /// </summary>
-        public const string FixedNameFormat = "$_dmc";
+        public const string FixedNameFormat = SpriteUtils.DefaultNameFormat;
+
+        /// <summary>The name format the module's sprite sets use: its own
+        /// name_format, "$_dmc" when it has none.</summary>
+        public static string NameFormatOf(Module module)
+        {
+            return SpriteUtils.NameFormatOrDefault(module?.NameFormat);
+        }
 
         /// <summary>
         /// Loads pets from the monster.json file.
@@ -119,7 +128,7 @@ namespace OmnipetModuleEditor.Utils
 
             string primary = module?.PrimarySpriteFormat ?? "Color";
             string secondary = module?.SecondarySpriteFormat ?? "HD";
-            var spritesDict = SpriteUtils.LoadPetSprites(pet.Name, modulePath, FixedNameFormat, spriteCount, primary, secondary);
+            var spritesDict = SpriteUtils.LoadPetSprites(pet.Name, modulePath, NameFormatOf(module), spriteCount, primary, secondary);
             return SpriteUtils.ConvertSpritesToList(spritesDict, spriteCount);
         }
 
@@ -133,7 +142,7 @@ namespace OmnipetModuleEditor.Utils
 
             string primary = module?.PrimarySpriteFormat ?? "Color";
             string secondary = module?.SecondarySpriteFormat ?? "HD";
-            var sprites = SpriteUtils.LoadPetSprites(petName, modulePath, FixedNameFormat, 1, primary, secondary);
+            var sprites = SpriteUtils.LoadPetSprites(petName, modulePath, NameFormatOf(module), 1, primary, secondary);
             return sprites.ContainsKey("0") ? sprites["0"] : null;
         }
 

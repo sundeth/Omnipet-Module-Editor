@@ -131,7 +131,7 @@ namespace OmnipetModuleEditor.docgenerators
                     sb.AppendLine($"  <td class=\"{globalClass}\">{globalText}</td>");
 
                     string trigger = string.IsNullOrEmpty(eventItem.Trigger) ? "random" : eventItem.Trigger;
-                    if (trigger == "adventure" || trigger == "area_clear" || trigger == "connection")
+                    if (trigger == "adventure" || trigger == "area_clear" || trigger == "connection" || trigger == "any_battle")
                         trigger += $" ({(string.IsNullOrEmpty(eventItem.Outcome) ? "win" : eventItem.Outcome)})";
                     sb.AppendLine($"  <td>{Esc(trigger)}</td>");
                     sb.AppendLine($"  <td>{eventItem.Type}</td>");
@@ -143,7 +143,7 @@ namespace OmnipetModuleEditor.docgenerators
                         item = $"one of {eventItem.ItemPool.Count}";
                     sb.AppendLine($"  <td>{Esc(item)}</td>");
                     sb.AppendLine($"  <td>{eventItem.ItemQuantity?.ToString() ?? "-"}</td>");
-                    sb.AppendLine($"  <td>{Esc(Details(eventItem))}</td>");
+                    sb.AppendLine($"  <td>{Esc(Details(eventItem, events))}</td>");
                     sb.AppendLine("</tr>");
                 }
             }
@@ -154,7 +154,7 @@ namespace OmnipetModuleEditor.docgenerators
         private static string Esc(string text) => System.Net.WebUtility.HtmlEncode(text ?? "");
 
         /// <summary>What a row's newer fields say, in a few words.</summary>
-        private static string Details(Event ev)
+        private static string Details(Event ev, List<Event> events)
         {
             var parts = new List<string>();
             if (ev.Versions != null && ev.Versions.Count > 0)
@@ -163,6 +163,22 @@ namespace OmnipetModuleEditor.docgenerators
                 parts.Add("in area " + string.Join(", ", ev.TriggerAreas));
             if (ev.UntilFriend)
                 parts.Add("until it is a Friend");
+            if (!string.IsNullOrEmpty(ev.AfterEvent))
+            {
+                int wins = ev.AfterEventWins ?? 1;
+                string before = events.FirstOrDefault(o => o.Id == ev.AfterEvent)?.Name ?? ev.AfterEvent;
+                parts.Add($"after winning {before}'s battle" + (wins == 0 ? ""
+                          : wins == 1 ? " and one more battle of any type"
+                          : $" and {wins} more battles of any type"));
+            }
+            if (ev.Once)
+                parts.Add("ends once its battle is won");
+            if (ev.MinStage > 0)
+                parts.Add("from stage " + ev.MinStage);
+            if (ev.MinEffort > 0)
+                parts.Add("with " + ev.MinEffort + " effort");
+            if (ev.Forms != null && ev.Forms.Count > 0)
+                parts.Add("as " + string.Join(" or ", ev.Forms));
             if (ev.OpponentDeviceVersion.HasValue)
                 parts.Add(ev.OpponentDeviceVersion.Value == -1 ? "against any other device"
                           : "against device " + ev.OpponentDeviceVersion.Value);

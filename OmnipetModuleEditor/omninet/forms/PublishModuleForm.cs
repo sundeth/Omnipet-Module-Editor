@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
+using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -20,6 +21,7 @@ namespace OmnipetModuleEditor.OmniNet
         private Label lblInfo;
         private Label lblModuleStatus;
         private Label lblStatus;
+        private Label lblVersions; // which players get this version (Omninet 1.1)
         private Label lblError;
         private Button btnPublish;
         private Button btnUnpublish;
@@ -45,7 +47,7 @@ namespace OmnipetModuleEditor.OmniNet
         private void InitializeComponent()
         {
             this.Text = "Manage Module";
-            this.Size = new Size(500, 400);
+            this.Size = new Size(500, 450);
             this.FormBorderStyle = FormBorderStyle.FixedDialog;
             this.MaximizeBox = false;
             this.MinimizeBox = false;
@@ -55,7 +57,7 @@ namespace OmnipetModuleEditor.OmniNet
             {
                 Dock = DockStyle.Fill,
                 ColumnCount = 1,
-                RowCount = 7,
+                RowCount = 8,
                 Padding = new Padding(20)
             };
 
@@ -95,6 +97,18 @@ namespace OmnipetModuleEditor.OmniNet
             };
             layout.Controls.Add(lblStatus, 0, 2);
 
+            // Which players get the version (check-publish's min_game_version,
+            // server_floor and legacy_version); empty for a server from before.
+            lblVersions = new Label
+            {
+                Text = "",
+                Dock = DockStyle.Fill,
+                AutoSize = false,
+                Height = 45,
+                TextAlign = ContentAlignment.MiddleCenter
+            };
+            layout.Controls.Add(lblVersions, 0, 3);
+
             // Error label
             lblError = new Label
             {
@@ -104,7 +118,7 @@ namespace OmnipetModuleEditor.OmniNet
                 TextAlign = ContentAlignment.MiddleCenter,
                 Height = 40
             };
-            layout.Controls.Add(lblError, 0, 3);
+            layout.Controls.Add(lblError, 0, 4);
 
             // Progress bar
             progressBar = new ProgressBar
@@ -114,7 +128,7 @@ namespace OmnipetModuleEditor.OmniNet
                 Visible = true,
                 Height = 15
             };
-            layout.Controls.Add(progressBar, 0, 4);
+            layout.Controls.Add(progressBar, 0, 5);
 
             // Buttons panel - horizontal layout
             var buttonPanel = new FlowLayoutPanel
@@ -166,7 +180,7 @@ namespace OmnipetModuleEditor.OmniNet
             };
             buttonPanel.Controls.Add(btnCancel);
 
-            layout.Controls.Add(buttonPanel, 0, 5);
+            layout.Controls.Add(buttonPanel, 0, 6);
 
             this.Controls.Add(layout);
             this.CancelButton = btnCancel;
@@ -188,10 +202,15 @@ namespace OmnipetModuleEditor.OmniNet
             {
                 using (var client = new OmniNetApiClient())
                 {
-                    var response = await client.CheckModuleAsync(_moduleName, _moduleVersion, config.SecretKey);
+                    var content = OmnipetModuleEditor.Utils.GameVersion.Content.Read(_modulePath);
+                    string declared = content.DeclaredMinimum;
+                    var response = await client.CheckModuleAsync(_moduleName, _moduleVersion, config.SecretKey, declared,
+                                                                 content.BattleFormat);
 
                     if (response.Success && response.Data != null)
                     {
+                        ShowVersions(response.Data, declared);
+
                         // Store module ID from response (use existing_module_id or module_id)
                         _moduleId = response.Data.module_id ?? response.Data.existing_module_id;
                         _action = response.Data.action;
@@ -261,6 +280,54 @@ namespace OmnipetModuleEditor.OmniNet
             {
                 progressBar.Visible = false;
             }
+        }
+
+        /// <summary>
+        /// Which players get the version being published, from check-publish's
+        /// min_game_version, server_floor and legacy_version (Omninet 1.1):
+        /// "Players on Omnipet 1.0 keep DMC 1.0.4; players on 1.1.0 and later
+        /// get 1.0.5." A server from before sends none of them: nothing shown.
+        /// </summary>
+        private void ShowVersions(CheckModuleResponse check, string declared)
+        {
+            lblVersions.Text = "";
+            lblVersions.ForeColor = SystemColors.ControlText;
+            if (check == null || !check.has_version_fields)
+                return;
+
+            // What the zip will declare; the server's reading of it otherwise.
+            string minimum = !OmnipetModuleEditor.Utils.GameVersion.IsBlank(declared) ? declared.Trim() : check.min_game_version;
+            string floor = check.server_floor;
+            bool noMinimum = OmnipetModuleEditor.Utils.GameVersion.IsBlank(minimum);
+
+            if (!noMinimum && OmnipetModuleEditor.Utils.GameVersion.Parse(minimum) == null)
+            {
+                lblVersions.Text = $"Requires Omnipet \"{minimum}\" is not a version: write it as "
+                    + $"{OmnipetModuleEditor.Utils.GameVersion.EditorGameVersion} on the Module tab.";
+                lblVersions.ForeColor = Color.Red;
+                return;
+            }
+
+            if (!OmnipetModuleEditor.Utils.GameVersion.IsBlank(floor)
+                && (noMinimum || (OmnipetModuleEditor.Utils.GameVersion.Compare(minimum, floor) ?? -1) < 0))
+            {
+                lblVersions.Text = $"Omninet refuses this version: its content needs Omnipet {floor}, but it requires "
+                    + (noMinimum ? "none" : minimum) + ". Set Requires Omnipet on the Module tab.";
+                lblVersions.ForeColor = Color.Red;
+                return;
+            }
+
+            // A minimum the 1.0 games meet (or none) reaches every player.
+            if (noMinimum || OmnipetModuleEditor.Utils.GameVersion.Satisfies(
+                    OmnipetModuleEditor.Utils.GameVersion.LegacyClientVersion, minimum))
+            {
+                lblVersions.Text = $"Every player gets {_moduleName} {_moduleVersion}, Omnipet 1.0 included.";
+                return;
+            }
+
+            lblVersions.Text = string.IsNullOrWhiteSpace(check.legacy_version)
+                ? $"Players on Omnipet 1.0 do not see {_moduleName}: it has no version for them. Players on {minimum} and later get {_moduleVersion}."
+                : $"Players on Omnipet 1.0 keep {_moduleName} {check.legacy_version}; players on {minimum} and later get {_moduleVersion}.";
         }
 
         private async Task LoadModuleDetails()
@@ -478,11 +545,15 @@ namespace OmnipetModuleEditor.OmniNet
         /// be published. Returns a list of human-readable problems (empty = OK).
         ///
         /// Rules:
-        ///   - logo.png and Flag.png must always exist.
-        ///   - Adventure-mode modules must also have BattleIcon.png (battle flag).
+        ///   - logo.png must always exist (Flag.png is retired, 2026-12-15:
+        ///     the game no longer reads it).
+        ///   - A journey without an icon of its own needs BattleIcon.png.
         ///   - At least one pet (monster.json).
-        ///   - Adventure-mode modules need at least one battler that is not a
-        ///     special encounter (battle.json).
+        ///   - Every adventure journey needs at least one pet to fight (battle.json).
+        ///   - Requires Omnipet (min_game_version) can be read and is not below
+        ///     what the content needs (utils/GameVersion.cs; the report's error):
+        ///     Omninet checks only journeys, so a 1.0 game would otherwise get
+        ///     a module it cannot run.
         /// </summary>
         private List<string> ValidateModuleForPublish()
         {
@@ -494,50 +565,43 @@ namespace OmnipetModuleEditor.OmniNet
                 return errors;
             }
 
-            // Logo + flag are always required.
+            // The logo is always required.
             if (!File.Exists(Path.Combine(_modulePath, "logo.png")))
                 errors.Add("Missing logo sprite (logo.png).");
-            if (!File.Exists(Path.Combine(_modulePath, "Flag.png")))
-                errors.Add("Missing flag sprite (Flag.png).");
 
-            bool adventureMode = GetAdventureMode();
+            var journeys = OmnipetModuleEditor.Utils.JourneyData.Load(_modulePath, null).File.Journeys;
 
-            // The battle flag is only required when the module has adventure mode.
-            if (adventureMode && !File.Exists(Path.Combine(_modulePath, "BattleIcon.png")))
-                errors.Add("Adventure mode modules require a battle flag sprite (BattleIcon.png).");
+            // The battle icon is the button of a journey without an icon.
+            if (journeys.Any(j => string.IsNullOrEmpty(j.Icon)) && !File.Exists(Path.Combine(_modulePath, "BattleIcon.png")))
+                errors.Add("A journey without an icon of its own requires a battle icon (BattleIcon.png).");
 
             // At least one pet.
             if (CountPets() < 1)
                 errors.Add("Module must have at least one pet.");
 
-            // Adventure mode requires at least one non-special battler.
-            if (adventureMode && CountNonSpecialEnemies() < 1)
-                errors.Add("Adventure mode modules require at least one battler that is not a special encounter.");
+            // An adventure needs something to fight.
+            foreach (var journey in journeys.Where(j => j.Type == OmnipetModuleEditor.Models.Journey.Adventure))
+                if (!journey.Areas.SelectMany(a => a.Rounds).Any(r => r.Pets.Count > 0))
+                    errors.Add($"The adventure journey \"{journey.Name}\" ({journey.Id}) has no pets to fight.");
+
+            // The lowest game it asks for against what its content needs.
+            var content = OmnipetModuleEditor.Utils.GameVersion.Content.Read(_modulePath);
+            var floor = OmnipetModuleEditor.Utils.GameVersion.FloorOf(content);
+            switch (OmnipetModuleEditor.Utils.GameVersion.Judge(content.DeclaredMinimum, floor))
+            {
+                case OmnipetModuleEditor.Utils.GameVersion.Standing.Unreadable:
+                    errors.Add($"Requires Omnipet \"{content.DeclaredMinimum.Trim()}\" is not a version: write it as "
+                        + $"{OmnipetModuleEditor.Utils.GameVersion.EditorGameVersion} (Module tab).");
+                    break;
+                case OmnipetModuleEditor.Utils.GameVersion.Standing.BelowFloor:
+                    errors.Add($"Its content needs Omnipet {floor.Version} ({string.Join(", ", floor.Reasons)}): "
+                        + $"set Requires Omnipet to {floor.Version}"
+                        + (OmnipetModuleEditor.Utils.GameVersion.IsBlank(content.DeclaredMinimum) ? "" : " or later")
+                        + " on the Module tab.");
+                    break;
+            }
 
             return errors;
-        }
-
-        /// <summary>Reads the adventure_mode flag from module.json (false on any error).</summary>
-        private bool GetAdventureMode()
-        {
-            try
-            {
-                string moduleJsonPath = Path.Combine(_modulePath, "module.json");
-                if (!File.Exists(moduleJsonPath))
-                    return false;
-                using (var doc = JsonDocument.Parse(File.ReadAllText(moduleJsonPath)))
-                {
-                    if (doc.RootElement.TryGetProperty("adventure_mode", out var el))
-                    {
-                        if (el.ValueKind == JsonValueKind.True) return true;
-                        if (el.ValueKind == JsonValueKind.False) return false;
-                        if (el.ValueKind == JsonValueKind.String)
-                            return bool.TryParse(el.GetString(), out var b) && b;
-                    }
-                }
-            }
-            catch { /* treat unreadable module.json as non-adventure */ }
-            return false;
         }
 
         /// <summary>Counts pets in monster.json (0 on any error).</summary>
@@ -556,35 +620,6 @@ namespace OmnipetModuleEditor.OmniNet
                 }
             }
             catch { /* malformed monster.json counts as zero pets */ }
-            return 0;
-        }
-
-        /// <summary>Counts battlers in battle.json that are NOT special encounters (0 on any error).</summary>
-        private int CountNonSpecialEnemies()
-        {
-            try
-            {
-                string battlePath = Path.Combine(_modulePath, "battle.json");
-                if (!File.Exists(battlePath))
-                    return 0;
-                using (var doc = JsonDocument.Parse(File.ReadAllText(battlePath)))
-                {
-                    if (doc.RootElement.TryGetProperty("enemies", out var arr)
-                        && arr.ValueKind == JsonValueKind.Array)
-                    {
-                        int count = 0;
-                        foreach (var enemy in arr.EnumerateArray())
-                        {
-                            bool special = enemy.TryGetProperty("special_encounter", out var se)
-                                && se.ValueKind == JsonValueKind.True;
-                            if (!special)
-                                count++;
-                        }
-                        return count;
-                    }
-                }
-            }
-            catch { /* malformed battle.json counts as zero battlers */ }
             return 0;
         }
 

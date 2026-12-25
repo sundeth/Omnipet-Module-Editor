@@ -8,6 +8,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
+using System.Linq;
 using System.Reflection;
 using System.Text.Json;
 using System.Threading.Tasks;
@@ -43,11 +44,11 @@ namespace OmnipetModuleEditor
             var version = Assembly.GetExecutingAssembly().GetName().Version;
             this.Text = $"Omnipet Module Editor v{version}";
 
-            // Block resizing
-            this.FormBorderStyle = FormBorderStyle.FixedDialog;
-            this.MaximizeBox = false;
-            this.MinimizeBox = false;
-            this.SizeGripStyle = SizeGripStyle.Hide;
+            // Resizable, and no larger than the screen when it opens: a fixed
+            // 1125x812 window left its lower part, Save included, off a
+            // 1366x768 screen. The tabs scroll when the window is smaller
+            // than their layout (LayoutStandards).
+            FormFit.Sizable(this, new System.Drawing.Size(760, 480));
 
             this.StartPosition = FormStartPosition.CenterScreen;
 
@@ -198,6 +199,8 @@ namespace OmnipetModuleEditor
             battleTabControl = new BattleTab();
             battleTabControl.Dock = DockStyle.Fill;
             battleTabControl.SetModule(currentPath, currentModule);
+            // A 1.0 battle.json's enemies that were not pets become pets.
+            petControl.AddPets(battleTabControl.ConvertedPets);
 
             // When the sprite format changes in the Module tab, update Pet and Battle tabs immediately
             // using the live values from the comboboxes (no disk save required)
@@ -205,6 +208,7 @@ namespace OmnipetModuleEditor
             {
                 currentModule.PrimarySpriteFormat = moduleTabControl.CurrentPrimaryFormat;
                 currentModule.SecondarySpriteFormat = moduleTabControl.CurrentSecondaryFormat;
+                currentModule.NameFormat = moduleTabControl.CurrentNameFormat;
                 petControl.RefreshSpriteFormat(currentModule);
                 battleTabControl.RefreshSpriteFormat(currentModule);
             };
@@ -236,6 +240,15 @@ namespace OmnipetModuleEditor
             battleTabControl.CurrencyNamesProvider = shopControl.CurrencyNames;
             itemControl.CurrencyNamesProvider = shopControl.CurrencyNames;
 
+            // The Battle tab's journeys take the other tabs' names live, and
+            // the tabs that point at journeys take its list.
+            battleTabControl.UnlockNamesProvider = moduleTabControl.UnlockNames;
+            battleTabControl.ItemNamesProvider = itemControl.ItemNames;
+            battleTabControl.PetsProvider = () => petControl.Pets;
+            moduleTabControl.JourneysProvider = battleTabControl.JourneyRefs;
+            deviceControl.JourneysProvider = battleTabControl.JourneyRefs;
+            itemControl.JourneysProvider = battleTabControl.JourneyRefs;
+
             var shopTab = new TabPage("Shop/Currencies");
             shopTab.Controls.Add(shopControl);
             tabControlMain.TabPages.Add(shopTab);
@@ -243,6 +256,8 @@ namespace OmnipetModuleEditor
             collectionTabControl = new CollectionTab();
             collectionTabControl.Dock = DockStyle.Fill;
             collectionTabControl.SetModule(currentPath, currentModule);
+
+            collectionTabControl.JourneysProvider = battleTabControl.JourneyRefs;
 
             var collectionTab = new TabPage("Collection");
             collectionTab.Controls.Add(collectionTabControl);
@@ -252,6 +267,8 @@ namespace OmnipetModuleEditor
             questEventControl.Dock = DockStyle.Fill;
             questEventControl.SetModule(currentPath, currentModule);
 
+            questEventControl.JourneysProvider = battleTabControl.JourneyRefs;
+
             var questEventTab = new TabPage("Quests/Events");
             questEventTab.Controls.Add(questEventControl);
             tabControlMain.TabPages.Add(questEventTab);
@@ -260,9 +277,36 @@ namespace OmnipetModuleEditor
             passwordControl.Dock = DockStyle.Fill;
             passwordControl.SetModule(currentPath, currentModule);
 
+            passwordControl.JourneysProvider = battleTabControl.JourneyRefs;
+
             var passwordTab = new TabPage("Passwords");
             passwordTab.Controls.Add(passwordControl);
             tabControlMain.TabPages.Add(passwordTab);
+
+            // Edits the shared module; the Module tab writes it.
+            var customizationControl = new CustomizationTab();
+            customizationControl.Dock = DockStyle.Fill;
+            customizationControl.SetModule(currentPath, currentModule);
+
+            var customizationTab = new TabPage("Customization");
+            customizationTab.Controls.Add(customizationControl);
+            tabControlMain.TabPages.Add(customizationTab);
+
+            // What the module replaces of the game's art and music (read-only:
+            // the files in the module folder are the overrides).
+            var overridesControl = new OverridesTab();
+            overridesControl.Dock = DockStyle.Fill;
+            overridesControl.SetModule(currentPath, currentModule);
+
+            var overridesTab = new TabPage("Overrides");
+            overridesTab.Controls.Add(overridesControl);
+            tabControlMain.TabPages.Add(overridesTab);
+
+            // Below the size every tab's layout fits in, the page scrolls
+            // instead of cutting its fields (a 1024x600 screen or a window
+            // made smaller than that).
+            foreach (TabPage page in tabControlMain.TabPages)
+                LayoutStandards.ScrollBelow(page, new System.Drawing.Size(1000, 400));
         }
 
         /// <summary>Tools ▸ Import Collection from Module — merges another
@@ -388,26 +432,12 @@ namespace OmnipetModuleEditor
                     if (!string.IsNullOrWhiteSpace(pet.Name))
                         uniqueNames.Add(pet.Name);
 
-                // Enemies (battle.json)
-                string battlePath = Path.Combine(currentPath, "battle.json");
-                if (File.Exists(battlePath))
-                {
-                    try
-                    {
-                        string json = File.ReadAllText(battlePath);
-                        using (var doc = JsonDocument.Parse(json))
-                        {
-                            if (doc.RootElement.TryGetProperty("enemies", out var enemiesEl))
-                            {
-                                var enemies = JsonSerializer.Deserialize<List<BattleEnemy>>(enemiesEl.GetRawText());
-                                foreach (var enemy in enemies)
-                                    if (!string.IsNullOrWhiteSpace(enemy.Name))
-                                        uniqueNames.Add(enemy.Name);
-                            }
-                        }
-                    }
-                    catch { /* ignore parse errors – we'll just skip enemies */ }
-                }
+                // Journeys' round pets (battle.json): pets too, but a round may
+                // still name one monster.json lacks.
+                var journeys = JourneyData.Load(currentPath, currentModule, pets).File.Journeys;
+                foreach (var roundPet in journeys.SelectMany(j => j.Areas).SelectMany(a => a.Rounds).SelectMany(r => r.Pets))
+                    if (!string.IsNullOrWhiteSpace(roundPet.Name))
+                        uniqueNames.Add(roundPet.Name);
 
                 if (uniqueNames.Count == 0)
                 {
@@ -436,7 +466,10 @@ namespace OmnipetModuleEditor
 
                     string sourcePath  = result.LoadedPath;
                     string folder      = SpriteUtils.GetFolderForFormat(result.LoadedFormat);
-                    string spriteName  = SpriteUtils.GetSpriteName(name, nameFormat);
+                    // The set found, by its own name: a `_vb` one stays `_vb`
+                    string spriteName  = Path.GetFileName(sourcePath);
+                    if (spriteName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+                        spriteName = spriteName.Substring(0, spriteName.Length - 4);
                     string targetDir   = Path.Combine(exportFolder, folder);
                     Directory.CreateDirectory(targetDir);
                     string targetZip   = Path.Combine(targetDir, spriteName + ".zip");
@@ -639,14 +672,8 @@ namespace OmnipetModuleEditor
         /// <summary>Edit ▸ Edit Evolutions — same as the Pet tab button.</summary>
         private void editEvolutions_Click(object sender, EventArgs e) => petControl?.OpenEvolutionsEditor();
 
-        /// <summary>Edit ▸ Enemy Editor — same as the Battle tab "Fast Editor" button.</summary>
-        private void enemyEditor_Click(object sender, EventArgs e) => battleTabControl?.OpenEnemyEditor();
-
-        /// <summary>Edit ▸ Special Encounters — same as the Battle tab button.</summary>
-        private void specialEncounters_Click(object sender, EventArgs e) => battleTabControl?.OpenSpecialEncounters();
-
-        /// <summary>Tools ▸ Update ATK Sprites — moved here from the Battle tab.</summary>
-        private void updateAtkSprites_Click(object sender, EventArgs e) => battleTabControl?.UpdateAtkSprites();
+        /// <summary>Edit ▸ Edit Journey — same as the Battle tab button.</summary>
+        private void enemyEditor_Click(object sender, EventArgs e) => battleTabControl?.OpenJourneyEditor();
 
         /// <summary>
         /// Tools ▸ Generate Pet Index — assigns the Index field for all pets in the
@@ -694,6 +721,18 @@ namespace OmnipetModuleEditor
             {
                 MessageBox.Show("This module has no monster.json to work with.",
                     "Update Local Sprite Database", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            // The Database holds `_dmc` sheets only: a `_kun` module's sets
+            // (the DinoKun's 32 frames) have nothing there to update from, and
+            // a `_dmc` sheet must never be written under a `_kun` name. The
+            // game's own sync skips them too.
+            if (!SpriteUtils.IsDmcFormat(currentModule?.NameFormat))
+            {
+                MessageBox.Show("The Digimon Database has only $_dmc sprite sheets, and this module's "
+                    + "sets are " + currentModule.NameFormat + ": there is nothing to update.",
+                    "Update Local Sprite Database", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
 
